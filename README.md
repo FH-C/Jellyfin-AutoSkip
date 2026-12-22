@@ -1,14 +1,15 @@
 # Jellyfin 智能跳片 · MoviePilot V3
 
-首版 0.1.0。读取视频章节，或比较同季不同集重复出现的音频，在媒体旁生成 Jellyfin EDL 读取插件使用的文件。默认只预览。不会重封装视频，也不会直接操作 Jellyfin 数据库。
+首版 0.1.0。读取视频章节，或比较同季不同集重复出现的音频，在媒体旁生成 本仓库配套 Jellyfin 插件使用的 EDL 文件。默认只预览。不会重封装视频，也不会直接操作 Jellyfin 数据库。
 
 ## 安装与试用
 
 1. 在 MoviePilot V3 插件市场添加仓库 `https://github.com/FH-C/Jellyfin-AutoSkip`。也可以用宿主的 `PLUGIN_LOCAL_REPO_PATHS` 指向本仓库根目录。确认 MoviePilot 容器内能运行 `ffmpeg`、`ffprobe`，V3 依赖清单声明了 NumPy。
 2. 启用插件，在媒体根目录中填写 **MoviePilot 容器里** 的绝对路径。先选一季，例如 `/media/tv/示例剧/Season 01`。保留「仅预览」，勾选立即扫描，保存。详情页显示上一次扫描统计与最近 80 项结果。
 3. 核对时间，关闭预览，再勾选立即扫描。目录需允许 MoviePilot 写入。已有 EDL 以及用户改过的 EDL 会保留。多个扩展名共用同一个文件名时只能使用一份 EDL。
-4. Jellyfin 后台的插件仓库添加 [EdlToMediaSegments 清单（英文）](https://raw.githubusercontent.com/vtrunner/EdlToMediaSegments/refs/heads/main/manifest.json)，安装该插件并重启。12.4 请先确认后台显示兼容版本。两个容器都要能读取同一目录中的媒体与 EDL。
-5. Jellyfin 后台运行「媒体片段扫描」，后续也可等 Jellyfin 定时扫描。客户端播放设置中为片头和片尾选择提示或自动跳过。不同客户端的支持程度不同。参考 [Jellyfin 媒体片段说明（英文）](https://jellyfin.org/docs/general/server/metadata/media-segments/) 和 [读取插件说明（英文）](https://github.com/VTRunner/EdlToMediaSegments)。
+4. Jellyfin 12.4 后台打开「插件 → 仓库」，添加名称 `MoviePilot AutoSkip` 和地址 `https://raw.githubusercontent.com/FH-C/Jellyfin-AutoSkip/main/jellyfin/manifest.json`。从目录安装 **MoviePilot AutoSkip** 并重启。也可以将 [安装包](jellyfin/AutoSkip-0.1.0.0.zip) 解压到 Jellyfin 插件目录下的独立子目录后重启。
+5. 在媒体库设置的媒体片段提供程序中启用 MoviePilot AutoSkip。若此前装了 EdlToMediaSegments，请关闭其对应提供程序以避免重复。无需重新生成已有 EDL。两个容器都要能读取同一目录中的媒体和 EDL。只在使用本项目 EDL 约定的库启用，其他软件可能将类型 0 用于剪切或广告。
+6. Jellyfin 后台运行「媒体片段扫描」，后续也可等 Jellyfin 定时扫描。客户端播放设置中为片头和片尾选择提示或自动跳过。不同客户端的支持程度不同。参考 [Jellyfin 媒体片段说明（英文）](https://jellyfin.org/docs/general/server/metadata/media-segments/)。
 
 例如 `Example.S01E01.mkv` 或 `Example.S01E01.strm` 对应 `Example.S01E01.edl`，各列为开始秒数、结束秒数、类型（0 片头，4 片尾）。
 
@@ -29,3 +30,8 @@
 ## 测试
 
 Python 3.14 环境安装 NumPy、pytest，在 PATH 中提供 FFmpeg、FFprobe，执行 `python -m pytest -q`。使用合成音频及临时本地 HTTP 服务，无需真实媒体库。
+
+
+### Jellyfin 插件开发
+
+安装 .NET 10 SDK 后执行 `dotnet run --project jellyfin/Checks -c Release`，检查服务注册、视频和 STRM 路径、时间精度及异常输入。发布时更新项目版本并执行 `python3 jellyfin/package.py`，提交生成的 ZIP 和清单。插件只读媒体旁的 EDL，忽略不合法或超出已知时长的行，跳过存在重叠区间或超过 64 KiB 的文件。无需给 Jellyfin 媒体目录写权限。
