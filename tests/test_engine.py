@@ -47,12 +47,17 @@ def test_local_and_strm(tmp_path):
                        input=data.tobytes(), check=True)
     group, = engine.groups(tmp_path, False)
     cfg = dict(audio=True, preview=False, hosts="")
-    results = list(engine.analyze(group, cfg, tmp_path, lambda: False))
+    logs = []
+    results = list(engine.analyze(group, cfg, tmp_path, lambda: False, logs.append))
+    for stage in ("ffprobe", "提取片头", "提取片尾", "匹配片头", "匹配片尾"):
+        assert any(stage in line for line in logs)
     for i, (path, status, marks) in enumerate(results, 1):
         assert status == "已写入", results
         assert marks["4"] == pytest.approx([90, 113], abs=1.1)
         assert marks["0"] == pytest.approx([5*i, 5*i+26], abs=1.1)
-    assert all(s == "未变化" for _, s, _ in engine.analyze(group, cfg, tmp_path, lambda: False))
+    logs.clear()
+    assert all(s == "未变化" for _, s, _ in engine.analyze(group, cfg, tmp_path, lambda: False, logs.append))
+    assert logs == ["命中整组缓存，共 2 个文件"]
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=tmp_path))
     Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -72,3 +77,9 @@ def test_unrelated_audio():
         return {"0": engine.fingerprint(rng.integers(-1000, 1000, 320000, dtype=np.int16).tobytes()),
                 "duration": 120, "base": {"0": 0}}
     assert engine.match(sample(), sample(), 0) is None
+
+
+def test_failure_hides_signed_urls():
+    cmd = ["ffmpeg", "-i", "https://host/video?token=secret"]
+    assert engine.failure(subprocess.CalledProcessError(1, cmd)) == "ffmpeg 退出码 1"
+    assert engine.failure(subprocess.TimeoutExpired(cmd, 120)) == "ffmpeg 超时（120 秒）"

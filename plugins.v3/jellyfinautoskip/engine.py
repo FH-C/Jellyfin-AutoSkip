@@ -104,15 +104,38 @@ def match(left, right, kind):
     return best and best[1]
 
 
-def inspect(path, hosts, cache, audio):
+def _silent(message):
+    pass
+
+
+def failure(exc):
+    # Never stringify subprocess exceptions: their arguments can contain signed URLs.
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return f"{exc.cmd[0]} 超时（{exc.timeout} 秒）"
+    if isinstance(exc, subprocess.CalledProcessError):
+        return f"{exc.cmd[0]} 退出码 {exc.returncode}"
+    if isinstance(exc, FileNotFoundError) and exc.filename in ("ffmpeg", "ffprobe"):
+        return f"未找到 {exc.filename}，请检查容器 PATH"
+    if isinstance(exc, OSError):
+        return f"{type(exc).__name__} {exc.strerror or ''}"
+    if isinstance(exc, ModuleNotFoundError):
+        return f"缺少依赖 {exc.name}"
+    if isinstance(exc, ValueError) and exc.args == ("STRM 地址不在许可范围",):
+        return exc.args[0]
+    return type(exc).__name__
+
+
+def inspect(path, hosts, cache, audio, progress=_silent):
     import numpy as np
     url, options = source(path, hosts)
     stat = path.stat()
     token = hashlib.sha256(str((url, stat.st_size, stat.st_mtime_ns, audio)).encode()).hexdigest()
     file = cache / (token+".npz")
     if file.exists():
+        progress("命中文件缓存")
         with np.load(file, allow_pickle=False) as data:
             return {**json.loads(str(data["meta"])), **{k: data[k] for k in ("0", "4") if k in data}}
+    progress("ffprobe 读取章节和时长")
     info = json.loads(run("ffprobe", "-v", "error", *options, "-show_chapters",
                           "-show_entries", "format=duration", "-of", "json", url))
     duration = float(info["format"]["duration"])
@@ -127,6 +150,7 @@ def inspect(path, hosts, cache, audio):
             if k in meta["marks"]:
                 continue
             length = min(duration/2, 600) if k == "0" else duration-start
+            progress(f"ffmpeg 提取{'片头' if k == '0' else '片尾'}音频指纹，范围 {start:.1f}–{start+length:.1f} 秒")
             raw = run("ffmpeg", "-nostdin", "-v", "error", *options, "-ss", str(start),
                       "-i", url, "-t", str(length), "-map", "0:a:0", "-ac", "1",
                       "-ar", "8000", "-f", "s16le", "-")
@@ -182,17 +206,19 @@ def publish(path, marks, cache, preview):
     return "已写入"
 
 
-def _detect(group, config, cache, stopped):
+def _detect(group, config, cache, stopped, progress=_silent):
     hosts = {h.strip().lower() for h in config["hosts"].split(",")}
     items = []
-    for path, episode in group:
+    for index, (path, episode) in enumerate(group, 1):
         if stopped():
             return
         try:
-            item = inspect(path, hosts, cache, config["audio"] and episode is not None)
+            prefix = f"组内 {index}/{len(group)} · {path.name} · "
+            item = inspect(path, hosts, cache, config["audio"] and episode is not None,
+                           lambda stage: progress(prefix + stage))
             items.append((path, episode, item))
         except Exception as exc:
-            yield path, "读取失败 "+type(exc).__name__, {}
+            yield path, "读取失败 "+failure(exc), {}
     for i, (path, ep, item) in enumerate(items):
         if stopped():
             return
@@ -200,9 +226,12 @@ def _detect(group, config, cache, stopped):
         for k in ("0", "4"):
             if k not in item or k in marks:
                 continue
-            for _, other_ep, other in items[max(0, i-3):i]+items[i+1:i+4]:
+            for other_path, other_ep, other in items[max(0, i-3):i]+items[i+1:i+4]:
                 if other_ep == ep or k not in other:
                     continue
+                if stopped():
+                    return
+                progress(f"组内 {i+1}/{len(items)} · {path.name} · 匹配{'片头' if k == '0' else '片尾'}，对照 {other_path.name}")
                 result = match(item, other, int(k))
                 if result:
                     marks[k] = result[0]
@@ -210,7 +239,7 @@ def _detect(group, config, cache, stopped):
         yield path, "", marks
 
 
-def analyze(group, config, cache, stopped):
+def analyze(group, config, cache, stopped, progress=_silent):
     # A new episode invalidates the season results, but individual spectra are reused.
     signature = hashlib.sha256(str((config["audio"], config["hosts"])).encode())
     try:
@@ -222,9 +251,10 @@ def analyze(group, config, cache, stopped):
         return
     report = cache / ("season-"+signature.hexdigest()+".json")
     if report.exists():
+        progress(f"命中整组缓存，共 {len(group)} 个文件")
         results = [(Path(p), "", m) for p, m in json.loads(report.read_text())]
     else:
-        results = list(_detect(group, config, cache, stopped))
+        results = list(_detect(group, config, cache, stopped, progress))
         if stopped():
             return
         if len(results) == len(group) and all(not error for _, error, _ in results):
@@ -237,5 +267,5 @@ def analyze(group, config, cache, stopped):
         try:
             status = error or publish(path, marks, cache, config["preview"])
         except Exception as exc:
-            status = "写入失败 "+type(exc).__name__
+            status = "写入失败 "+failure(exc)
         yield path, status, marks

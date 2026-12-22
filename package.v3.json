@@ -3,11 +3,11 @@
     "name": "Jellyfin 智能跳片",
     "description": "从章节和同季重复音频生成片头片尾 EDL，支持本地视频与 STRM。",
     "labels": "媒体库",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "icon": "Moviepilot_A.png",
     "author": "FH-C",
     "level": 1,
     "system_version": ">=3.0.0",
-    "history": {"v0.1.0": "章节、音频匹配和 EDL 输出"}
+    "history": {"v0.1.1": "增加扫描阶段、缓存、文件结果、错误及耗时日志", "v0.1.0": "章节、音频匹配和 EDL 输出"}
   }
 }
