@@ -71,16 +71,22 @@ def labels(streams):
         tags.append("HLG" if transfer == "arib-std-b67" else "HDR")
     audio = [s for s in streams if s.get("codec_type") == "audio"]
     def sound(a):
-        profile = (a.get("profile", "")+" "+a.get("tags", {}).get("title", "")).lower()
-        if "atmos" in profile or "全景声" in profile:
-            return 8, "ATMOS"
+        profile = " ".join(str(x or "") for x in (
+            a.get("profile"), a.get("tags", {}).get("title"), a.get("codec_long_name"),
+            a.get("side_data_list"))).lower()
+        codec = a.get("codec_name")
+        if (re.search(r"atmos|全景[声聲]", profile) or
+                (codec == "eac3" and re.search(r"\bjoc\b", profile))):
+            return 9 if codec == "eac3" else 8, {"truehd": "TrueHD", "eac3": "DD+"}.get(codec, "")
         if re.search(r"dts[ :_-]*x\b", profile):
             return 7, "DTS:X"
         if "dts-hd" in profile:
             return 6, "DTS-HD"
         return {"truehd": (6,"TrueHD"), "eac3": (5,"DD+"), "dts": (4,"DTS"),
                 "ac3": (3,"DD")}.get(a.get("codec_name"), (0,""))
-    best = max(map(sound, audio), default=(0,""))[1]
+    rank, best = max(map(sound, audio), default=(0,""))
+    if rank >= 8:
+        tags.append("DOLBY ATMOS")
     if best:
         tags.append(best)
     for kind, label in (("audio","ZH"), ("subtitle","CC-ZH")):
@@ -102,6 +108,16 @@ def render(data, tags, preview):
     pen = ImageDraw.Draw(overlay)
     font = ImageFont.load_default(size=size)
     pad, gap = round(size*.55), max(2, round(size*.19))
+    if "DOLBY ATMOS" in tags:
+        tags = [tag for tag in tags if tag != "DOLBY ATMOS"]
+        right = w-int(w*.045)
+        top = int(w*.05)
+        left = right-round(5.2*size)
+        pen.rounded_rectangle((left,top,right,top+size+2*pad), radius=round(size*.35),
+                              fill=(10,17,28,236))
+        for label, scale, offset, color in (("DOLBY",.70,.54,"#9FE9FF"),("ATMOS",.94,1.47,"white")):
+            pen.text(((left+right)/2,top+size*offset), label, anchor="mm", fill=color,
+                     font=ImageFont.load_default(size=max(7,round(size*scale))), stroke_width=size//32)
     for row, texts in enumerate(([tags[0]] + [x for x in tags if x in ("DV","HDR","HLG","HDR10+")],
                                  [x for x in tags[1:] if x not in ("DV","HDR","HLG","HDR10+")])):
         x = int(w*.045)
@@ -155,7 +171,7 @@ def process(poster, video, cache, mode, sample=False):
         atomic(poster, original)
         return "已恢复", [], ""
     stat = video.stat()
-    token = digest(str((video,stat.st_size,stat.st_mtime_ns)).encode())
+    token = digest(str(("atmos-v2",video,stat.st_size,stat.st_mtime_ns)).encode())
     info = cache/(token+".tags")
     if info.exists():
         tags = json.loads(info.read_text())
@@ -163,7 +179,7 @@ def process(poster, video, cache, mode, sample=False):
         tags = labels(probe(video))
         atomic(info, json.dumps(tags).encode())
     thumbnail = ""
-    if sample:
+    if sample is True or (sample == "atmos" and "DOLBY ATMOS" in tags):
         thumbnail = "data:image/jpeg;base64,"+base64.b64encode(render(original,tags,True)).decode()
     if mode != "apply":
         return "预览", tags, thumbnail

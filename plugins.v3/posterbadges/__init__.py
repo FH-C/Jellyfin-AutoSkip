@@ -24,7 +24,7 @@ class PosterBadges(_PluginBase):
     plugin_name = "影院海报角标"
     plugin_desc = "按实际媒体流标注画质、音轨和中文字幕，支持预览、备份与恢复。"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "0.1.0"
+    plugin_version = "0.1.1"
     plugin_author = "FH-C"
     author_url = "https://github.com/FH-C"
     plugin_config_prefix = "posterbadges_"
@@ -64,6 +64,8 @@ class PosterBadges(_PluginBase):
             cache = self.get_data_path() / "art-v1"
             cache.mkdir(parents=True, exist_ok=True)
             counts, cards, errors = Counter(), [], []
+            atmos_cards = []
+            atmos_count = 0
             for line in cfg["roots"].splitlines():
                 root = Path(line.strip())
                 if not root.is_absolute() or not root.is_dir() or root == Path("/"):
@@ -74,17 +76,25 @@ class PosterBadges(_PluginBase):
                     if cfg is not self._config:
                         return
                     try:
-                        status, tags, thumb = process(poster, video, cache, mode, samples < 3 and len(cards)<9)
+                        sample = True if samples < 3 and len(cards)<9 else ("atmos" if len(atmos_cards)<2 else False)
+                        status, tags, thumb = process(poster, video, cache, mode, sample)
+                        if "DOLBY ATMOS" in tags:
+                            atmos_count += 1
                         counts[status] += 1
                         if thumb:
-                            samples += 1
-                            cards.append((thumb, f"{poster.parent.name} · {poster.name} · {' / '.join(tags)} · 取样 {video.name}"))
+                            target = atmos_cards if "DOLBY ATMOS" in tags and len(atmos_cards)<2 else cards
+                            if target is cards:
+                                samples += 1
+                            target.append((thumb, f"{poster.parent.name} · {poster.name} · {' / '.join(tags)} · 取样 {video.name}"))
                     except Exception as exc:
                         counts["失败"] += 1
                         message = f"{poster} · {type(exc).__name__}"
                         logger.warning("[影院海报角标] "+message)
                         errors.append(message)
             summary = "，".join(f"{k} {v}" for k,v in counts.items()) or "未找到本地海报和匹配视频"
+            if mode != "restore":
+                summary += f" · 含杜比全景声的海报样本 {atmos_count}"
+            cards = (atmos_cards + cards)[:9]
             self.save_data("report", dict(summary=summary, cards=cards, errors=errors[:8]))
             logger.info("[影院海报角标] "+summary)
         finally:

@@ -35,4 +35,19 @@ def test_badges(tmp_path, monkeypatch):
 def test_labels():
     streams = [dict(codec_type="video", width=3840, color_transfer="smpte2084"),
                dict(codec_type="audio", codec_name="eac3", profile="Dolby Digital Plus + Dolby Atmos")]
-    assert badges.labels(streams) == ["4K","HDR","ATMOS"]
+    assert badges.labels(streams) == ["4K","HDR","DOLBY ATMOS","DD+"]
+
+
+def test_atmos_only_with_evidence():
+    video = dict(codec_type="video", width=3840)
+    for codec, title, label in [("truehd","杜比全景聲","TrueHD"), ("eac3","E-AC-3 JOC","DD+")]:
+        track = dict(codec_type="audio", codec_name=codec, channels=8)
+        assert badges.labels([video, track]) == ["4K", label]
+        track["tags"] = {"title": title}
+        tags = badges.labels([video, track])
+        assert tags == ["4K", "DOLBY ATMOS", label]
+        import io
+        buf = io.BytesIO()
+        Image.new("RGB",(600,900),"white").save(buf,"JPEG")
+        result = Image.open(io.BytesIO(badges.render(buf.getvalue(),tags,True)))
+        assert result.getpixel((315,42))[0] < 100
