@@ -43,7 +43,7 @@ def source(path, hosts):
 
 
 def run(*args):
-    return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           check=True, timeout=120).stdout
 
 
@@ -113,7 +113,15 @@ def failure(exc):
     if isinstance(exc, subprocess.TimeoutExpired):
         return f"{exc.cmd[0]} 超时（{exc.timeout} 秒）"
     if isinstance(exc, subprocess.CalledProcessError):
-        return f"{exc.cmd[0]} 退出码 {exc.returncode}"
+        label = f"{exc.cmd[0]} 退出码 {exc.returncode}"
+        for marker, detail in ((b"permission denied", "无读取权限"),
+                               (b"no such file", "文件不存在"),
+                               (b"invalid data found", "媒体格式无效或数据不完整"),
+                               (b"input/output error", "存储读写错误"),
+                               (b"403 forbidden", "远端拒绝访问")):
+            if marker in (exc.stderr or b"").lower():
+                return f"{label}（{detail}）"
+        return label
     if isinstance(exc, FileNotFoundError) and exc.filename in ("ffmpeg", "ffprobe"):
         return f"未找到 {exc.filename}，请检查容器 PATH"
     if isinstance(exc, OSError):
@@ -147,7 +155,7 @@ def inspect(path, hosts, cache, audio, progress=_silent):
     frames = {}
     if audio:
         for k, start in base.items():
-            if k in meta["marks"]:
+            if k in meta["marks"] and audio != "reference":
                 continue
             length = min(duration/2, 600) if k == "0" else duration-start
             progress(f"ffmpeg 提取{'片头' if k == '0' else '片尾'}音频指纹，范围 {start:.1f}–{start+length:.1f} 秒")
@@ -164,7 +172,8 @@ def inspect(path, hosts, cache, audio, progress=_silent):
 _NUM = r"(?:\d{1,5}|[零〇一二两三四五六七八九十百千]{1,8})"
 _STANDARD = re.compile(r"s(\d{1,3})[ ._-]*e(\d+)", re.I)
 _LOCAL = re.compile(rf"(?:第\s*({_NUM})\s*季[ ._-]*)?第\s*({_NUM})\s*[集话話回]")
-_SEASON = re.compile(rf"(?:season[ ._-]*(\d+)|第\s*({_NUM})\s*季)", re.I)
+_SHORT = re.compile(r"^()ep?[ ._-]*(\d{1,5})(?!\d)", re.I)
+_SEASON = re.compile(rf"(?:(?:season|s)[ ._-]*(\d+)|第\s*({_NUM})\s*季)", re.I)
 
 
 def number(text):
@@ -186,7 +195,7 @@ def number(text):
 
 def episode_key(path):
     stem = path.stem
-    code = _STANDARD.search(stem) or _LOCAL.search(stem)
+    code = _STANDARD.search(stem) or _LOCAL.search(stem) or _SHORT.search(stem)
     if not code:
         return None, None
     folder = _SEASON.fullmatch(path.parent.name)
@@ -199,19 +208,25 @@ def episode_key(path):
 
 
 def groups(root, strm):
-    for folder, _, names in os.walk(root):
-        seasons = {}
+    seasons = {}
+    for folder, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in {"@eaDir", "#recycle", ".AppleDouble"}]
         for name in sorted(names):
             path = Path(folder) / name
             ext = path.suffix.lower()
-            if ext not in VIDEO or (ext == ".strm" and not strm):
+            if name.startswith("._") or ext not in VIDEO or (ext == ".strm" and not strm):
                 continue
             key, episode = episode_key(path)
-            seasons.setdefault(key, []).append((path, episode))
-        for group in seasons.values():
-            group.sort(key=lambda pair: pair[1] or 0)
-            yield group
-
+            parent = path.parent
+            # Flatten only episode-specific folders underneath a season directory.
+            if (parent != root and key and key[0] and _STANDARD.search(path.stem)
+                    and _SEASON.fullmatch(parent.parent.name)
+                    and episode_key(parent / (parent.name + ".mkv")) == (key, episode)):
+                parent = parent.parent
+            seasons.setdefault((parent, key), []).append((path, episode))
+    for group in seasons.values():
+        group.sort(key=lambda pair: pair[1] or 0)
+        yield group
 
 
 def publish(path, marks, cache, preview, reason="未识别片段"):
@@ -282,7 +297,25 @@ def _detect(group, config, cache, stopped, progress=_silent, retried=None):
         for k in ("0", "4"):
             if k not in item or k in marks:
                 continue
-            for other_path, other_ep, other in items[max(0, i-3):i]+items[i+1:i+4]:
+            neighbors = [row for row in items[max(0, i-3):i]+items[i+1:i+4] if row[1] != ep]
+            if not any(k in ref for _, _, ref in neighbors):
+                # Chapter-tagged neighbors normally skip decoding. Load one reference on demand.
+                for ref_path, _, ref in sorted(neighbors, key=lambda row: abs(row[1]-ep)):
+                    if stopped():
+                        return
+                    if k not in ref["marks"]:
+                        continue
+                    progress(f"补提章节对照指纹 · {ref_path.name}")
+                    hosts = {h.strip().lower() for h in config["hosts"].split(",")}
+                    try:
+                        extra = inspect(ref_path, hosts, cache, "reference", progress)
+                    except Exception as exc:
+                        progress(f"对照读取失败 · {ref_path.name} · {failure(exc)}")
+                        continue
+                    ref.update({key: extra[key] for key in ("0", "4") if key in extra})
+                    if k in ref:
+                        break
+            for other_path, other_ep, other in neighbors:
                 if other_ep == ep or k not in other:
                     continue
                 if stopped():
@@ -302,7 +335,7 @@ def _detect(group, config, cache, stopped, progress=_silent, retried=None):
         elif not any(other_ep != ep for _, other_ep in group):
             reason = "等待同季其他集"
         elif not attempted:
-            reason = "邻近集无可用音频指纹"
+            reason = "补提后仍无可用对照指纹"
         else:
             reason = "未匹配到重复音频"
         yield path, reason, marks
@@ -338,6 +371,9 @@ def analyze(group, config, cache, stopped, progress=_silent):
         rows = json.loads(old.read_text())
         if all(m for _, m in rows):
             results = [(Path(p), "", m) for p, m in rows]
+    if results and any(reason == "邻近集无可用音频指纹" for _, reason, _ in results):
+        progress("旧结果缺少对照指纹，尝试从带章节的邻集补提")
+        results = None
     # Keep partial reports separate so older releases cannot mistake them for complete ones.
     partial = report.with_suffix(".partial.json")
     retried = {}

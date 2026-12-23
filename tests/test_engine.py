@@ -181,3 +181,46 @@ def test_missing_file_does_not_block_siblings(tmp_path, monkeypatch):
     result = list(engine.analyze([(missing, 1), (ok, 2)], cfg, tmp_path, lambda: False))
     assert result[0][1].startswith("无法读取文件状态")
     assert result[1][1] == "已写入"
+
+
+def test_library_layouts(tmp_path):
+    season = tmp_path/"s4"
+    season.mkdir()
+    for name in ("第1集.mp4", "EP02.HD1080p.mp4", "E11.220117.中字1080p.mp4",
+                 "._最后生还者 - S01E01.mkv", "剧名.S04E08.mp4"):
+        (season/name).touch()
+    for episode in (9, 10):
+        stem = f"剧名.S04E{episode:02}.HD1080P"
+        (season/stem).mkdir()
+        (season/stem/(stem+".mp4")).touch()
+    assert sorted([e for _, e in g] for g in engine.groups(tmp_path, False)) == [[1, 2, 11], [8, 9, 10]]
+    assert engine.episode_key(season/"EP02.HD1080p.mp4") == (("", 4), 2)
+
+
+def test_chapter_reference(tmp_path, monkeypatch):
+    group = [(tmp_path/f"Show.S01E{i:02}.mkv", i) for i in (1, 2)]
+    for path, _ in group:
+        path.touch()
+    calls = []
+
+    def inspect(path, hosts, cache, audio, progress):
+        calls.append(audio)
+        if path == group[0][0]:
+            return {"marks": {}, "0": [], "4": []}
+        ref = {"marks": {"0": [0, 60], "4": [900, 970]}}
+        if audio == "reference":
+            ref.update({"0": [], "4": []})
+        return ref
+
+    monkeypatch.setattr(engine, "inspect", inspect)
+    monkeypatch.setattr(engine, "match", lambda a, b, k: ([5, 65], [0, 60]) if k == 0 else None)
+    cfg = dict(audio=True, hosts="", preview=True)
+    rows = list(engine.analyze(group, cfg, tmp_path, lambda: False))
+    assert calls == [True, True, "reference"]
+    assert rows[0][2] == {"0": [5, 65]}
+    assert rows[1][2] == {"0": [0, 60], "4": [900, 970]}
+
+
+def test_probe_error_redaction():
+    error = subprocess.CalledProcessError(1, ["ffprobe"], stderr=b"token=secret: Permission denied")
+    assert engine.failure(error) == "ffprobe 退出码 1（无读取权限）"
