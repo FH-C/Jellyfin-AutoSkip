@@ -45,3 +45,11 @@ Python 3.14 环境安装 NumPy、pytest，在 PATH 中提供 FFmpeg、FFprobe，
 ### Jellyfin 插件开发
 
 安装 .NET 10 SDK 后执行 `dotnet run --project jellyfin/Checks -c Release`，检查服务注册、视频和 STRM 路径、时间精度及异常输入。发布时更新项目版本并执行 `python3 jellyfin/package.py`，提交生成的 ZIP 和清单。插件只读媒体旁的 EDL，忽略不合法或超出已知时长的行，跳过存在重叠区间或超过 64 KiB 的文件。无需给 Jellyfin 媒体目录写权限。
+
+## 独立 MP 插件 · 影院海报角标
+
+在同一插件市场仓库安装「影院海报角标」。填写每行一个本地根目录，启用并勾选立即运行。默认仅预览。详情页每个根目录最多展示三张样图，共最多九张。依赖宿主的 Pillow 与 ffprobe。
+
+- 支持 poster.jpg/jpeg/png、seasonXX-poster.jpg/jpeg/png。取同目录最大视频，剧集主海报取最新编号季中的最大视频，季海报取对应季。只反映样本，不表示所有剧集或默认播放轨道一致。跳过 STRM。
+- DV、HDR、HLG 来自视频流信息，ATMOS 需要音轨 profile 或标题明确标识。ZH 代表中文音轨（含粤语），CC-ZH 代表内封中文字幕。未标注语言、外挂字幕和未暴露的动态元数据可能无法识别。
+- 关闭预览后正式处理会改动本地海报，备份在插件数据目录 art-v1。恢复时关闭预览、勾选恢复和立即运行，并保留媒体与备份。手动换过的图不会覆盖。卸载或清理数据前先恢复。Jellyfin 可能需要刷新图片缓存。

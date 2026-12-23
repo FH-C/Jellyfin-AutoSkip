@@ -16,5 +16,18 @@
       "v0.1.1": "增加扫描阶段、缓存、文件结果、错误及耗时日志",
       "v0.1.0": "章节、音频匹配和 EDL 输出"
     }
+  },
+  "PosterBadges": {
+    "name": "影院海报角标",
+    "description": "按实际媒体流标注画质、音轨和中文字幕，支持预览、备份与恢复。",
+    "labels": "媒体库",
+    "version": "0.1.0",
+    "icon": "Moviepilot_A.png",
+    "author": "FH-C",
+    "level": 1,
+    "system_version": ">=3.0.0",
+    "history": {
+      "v0.1.0": "本地电影、剧集、季海报角标与预览"
+    }
   }
 }
