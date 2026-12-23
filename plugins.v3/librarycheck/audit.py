@@ -7,6 +7,11 @@ import subprocess
 from collections import Counter, defaultdict
 from pathlib import Path
 
+if __package__:
+    from .parts import classify
+else:
+    from parts import classify
+
 VIDEO = {".mkv",".mp4",".avi",".mov",".ts",".m2ts",".m4v",".webm",".strm"}
 SUB = {".srt",".ass",".ssa",".vtt",".sub",".idx",".sup",".smi"}
 ZH = re.compile(r"简体|繁体|簡體|繁體|中文|中英|双语|中字|国语|國語|粤语|粵語|普通话|(?<![a-z])(?:zh|zho|chi|cmn|yue|chs|cht|chinese|mandarin|hans|hant)(?![a-z])", re.I)
@@ -199,7 +204,7 @@ def audit(roots, index, cache, mode, stopped, progress):
                 title = re.sub(r"[\W_]+", "", stem[:code.start()].casefold())
                 if title:
                     titles.add(title)
-        kind = "同集号但剧名不同，请核对刮削" if len(titles)>1 else "疑似重复版本"
+        kind = "同集号但剧名不同，请核对刮削" if len(titles)>1 else classify(group)
         issues[kind].append(" ↔ ".join(group))
     stats["重复组"] = len(issues["疑似重复版本"])
     for (kind,folder), names in missing.items():

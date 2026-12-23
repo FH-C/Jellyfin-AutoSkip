@@ -28,7 +28,7 @@ class LibraryCheck(_PluginBase):
     plugin_name = "媒体库体检中心"
     plugin_desc = "只读检查媒体损坏、缺集、重复版本及中文字幕，核对 Jellyfin 索引。"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "0.1.1"
+    plugin_version = "0.1.2"
     plugin_author = "FH-C"
     author_url = "https://github.com/FH-C"
     plugin_config_prefix = "librarycheck_"
@@ -142,7 +142,7 @@ class LibraryCheck(_PluginBase):
                 props=dict(color=color,variant="tonal",title=str(n),subtitle=label))])
             for label,n,color in metrics]))
         page.append(dict(component="VAlert",props=dict(variant="text",text=r["note"]+
-            "仅统计已收首末集之间的断档，起始段和剧名冲突另列。重复可能是不同版本。字幕不含硬字幕识别。探测不保证全片可解码。")))
+            "仅统计已收首末集之间的断档，起始段和剧名冲突另列。连续分段不计重复，同一段多份仍需核对。字幕不含硬字幕识别。探测不保证全片可解码。")))
         panels = []
         for k in dict.fromkeys(PRIORITY+sorted(issues)):
             rows = issues.get(k,[])

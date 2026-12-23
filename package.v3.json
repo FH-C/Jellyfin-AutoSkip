@@ -35,14 +35,28 @@
     "name": "媒体库体检中心",
     "description": "只读检查媒体损坏、缺集、重复版本及中文字幕，核对 Jellyfin 索引。",
     "labels": "媒体库",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "icon": "Moviepilot_A.png",
     "author": "FH-C",
     "level": 1,
     "system_version": ">=3.0.0",
     "history": {
+      "v0.1.2": "识别 Part、CD、Disc、上下集等分段，同段重复仍提示",
       "v0.1.1": "将非首集起收、剧名冲突单列，减少缺集和重复误报",
       "v0.1.0": "本地媒体体检、抽样解码和索引对照"
+    }
+  },
+  "UpgradeAdvisor": {
+    "name": "智能洗版评分",
+    "description": "按家庭影院播放规格评分，定位低分电影与剧集，对比候选版本。只读不换片。",
+    "labels": "媒体库",
+    "version": "0.1.0",
+    "icon": "Moviepilot_A.png",
+    "author": "FH-C",
+    "level": 1,
+    "system_version": ">=3.0.0",
+    "history": {
+      "v0.1.0": "媒体规格评分、按季统计与同片对比"
     }
   }
 }
