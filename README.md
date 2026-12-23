@@ -7,7 +7,7 @@ MoviePilot 端 v0.1.4。读取视频章节，或比较同季不同集重复出�
 1. 在 MoviePilot V3 插件市场添加仓库 `https://github.com/FH-C/Jellyfin-AutoSkip`。也可以用宿主的 `PLUGIN_LOCAL_REPO_PATHS` 指向本仓库根目录。确认 MoviePilot 容器内能运行 `ffmpeg`、`ffprobe`，V3 依赖清单声明了 NumPy。
 2. 启用插件，在媒体根目录中填写 **MoviePilot 容器里** 的绝对路径。先选一季，例如 `/media/tv/示例剧/Season 01`。保留「仅预览」，勾选立即扫描，保存。详情页显示上一次扫描统计与最近 80 项结果。
 3. 核对时间，关闭预览，再勾选立即扫描。目录需允许 MoviePilot 写入。已有 EDL 以及用户改过的 EDL 会保留。多个扩展名共用同一个文件名时只能使用一份 EDL。
-4. Jellyfin 12.4 后台打开「插件 → 仓库」，添加名称 `MoviePilot AutoSkip` 和地址 `https://raw.githubusercontent.com/FH-C/Jellyfin-AutoSkip/main/jellyfin/manifest.json`。从目录安装 **MoviePilot AutoSkip** 并重启。也可以将 [安装包](jellyfin/AutoSkip-0.1.0.0.zip) 解压到 Jellyfin 插件目录下的独立子目录后重启。
+4. Jellyfin 12.4 后台打开「插件 → 仓库」，添加名称 `MoviePilot AutoSkip` 和地址 `https://raw.githubusercontent.com/FH-C/Jellyfin-AutoSkip/main/jellyfin/manifest.json`。从目录安装 **MoviePilot AutoSkip** 并重启。也可以将 [安装包](jellyfin/AutoSkip-0.1.0.1.zip) 解压到 Jellyfin 插件目录下的独立子目录后重启。
 5. 在媒体库设置的媒体片段提供程序中启用 MoviePilot AutoSkip。若此前装了 EdlToMediaSegments，请关闭其对应提供程序以避免重复。无需重新生成已有 EDL。两个容器都要能读取同一目录中的媒体和 EDL。只在使用本项目 EDL 约定的库启用，其他软件可能将类型 0 用于剪切或广告。
 6. Jellyfin 后台运行「媒体片段扫描」，后续也可等 Jellyfin 定时扫描。客户端播放设置中为片头和片尾选择提示或自动跳过。不同客户端的支持程度不同。参考 [Jellyfin 媒体片段说明（英文）](https://jellyfin.org/docs/general/server/metadata/media-segments/)。
 

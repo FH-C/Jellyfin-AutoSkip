@@ -6,6 +6,10 @@ using MediaBrowser.Controller.MediaSegments;
 using Microsoft.Extensions.DependencyInjection;
 
 CultureInfo.CurrentCulture = new CultureInfo("fr-FR");
+var plugin = new Plugin();
+if (plugin.Version != typeof(Plugin).Assembly.GetName().Version || !File.Exists(plugin.AssemblyFilePath))
+    throw new Exception("Plugin metadata");
+_ = plugin.GetPluginInfo();
 var services = new ServiceCollection();
 new Registration().RegisterServices(services, null);
 if (!services.Any(x => x.ServiceType == typeof(IMediaSegmentProvider)

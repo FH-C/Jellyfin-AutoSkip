@@ -8,12 +8,12 @@
     "owner": "FH-C",
     "versions": [
       {
-        "version": "0.1.0.0",
+        "version": "0.1.0.1",
         "targetAbi": "12.4.0.0",
-        "changelog": "支持片头、片尾、STRM 和时间范围校验。",
-        "checksum": "9AB785400565230DD3618092B5726FDB",
-        "sourceUrl": "https://raw.githubusercontent.com/FH-C/Jellyfin-AutoSkip/main/jellyfin/AutoSkip-0.1.0.0.zip",
-        "timestamp": "2026-12-22T15:33:14Z"
+        "changelog": "修复 Jellyfin 12.4 启动时插件版本与路径为空、插件列表返回 500。",
+        "checksum": "85E958ECAA79BF5AC2458B78720F1A63",
+        "sourceUrl": "https://raw.githubusercontent.com/FH-C/Jellyfin-AutoSkip/main/jellyfin/AutoSkip-0.1.0.1.zip",
+        "timestamp": "2026-12-23T05:07:08Z"
       }
     ]
   }

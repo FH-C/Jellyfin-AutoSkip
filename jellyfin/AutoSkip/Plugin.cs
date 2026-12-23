@@ -15,6 +15,14 @@ namespace Jellyfin.Plugin.AutoSkip;
 
 public sealed class Plugin : BasePlugin
 {
+    public Plugin()
+    {
+        // Jellyfin reads Version and CanUninstall during discovery, before registration.
+        var assembly = typeof(Plugin).Assembly;
+        var directory = Path.GetDirectoryName(assembly.Location)!;
+        SetAttributes(assembly.Location, directory, assembly.GetName().Version!);
+    }
+
     public override Guid Id => new("b10a93d8-0649-4da3-b45f-14b6da3ae683");
     public override string Name => "MoviePilot AutoSkip";
     public override string Description => "读取 MoviePilot 生成的片头、片尾时间。";

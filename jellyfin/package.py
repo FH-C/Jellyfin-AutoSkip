@@ -27,7 +27,7 @@ catalog = [{
     "versions": [{
         "version": version,
         "targetAbi": abi,
-        "changelog": "支持片头、片尾、STRM 和时间范围校验。",
+        "changelog": "修复 Jellyfin 12.4 启动时插件版本与路径为空、插件列表返回 500。",
         "checksum": hashlib.md5(archive.read_bytes()).hexdigest().upper(),
         "sourceUrl": f"https://raw.githubusercontent.com/FH-C/Jellyfin-AutoSkip/main/jellyfin/{archive.name}",
         "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
