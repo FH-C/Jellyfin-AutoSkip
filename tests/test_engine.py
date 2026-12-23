@@ -58,6 +58,13 @@ def test_local_and_strm(tmp_path):
     logs.clear()
     assert all(s == "未变化" for _, s, _ in engine.analyze(group, cfg, tmp_path, lambda: False, logs.append))
     assert logs == ["命中整组缓存，共 2 个文件"]
+    for i, (path, _) in enumerate(group, 1):
+        (tmp_path/f"鱿鱼游戏第{i:02d}集.mkv").hardlink_to(path)
+    chinese = next(g for g in engine.groups(tmp_path, False) if g[0][0].name.startswith("鱿鱼游戏"))
+    assert len(chinese) == 2
+    for path, status, marks in engine.analyze(chinese, cfg, tmp_path, lambda: False):
+        assert status == "已写入" and set(marks) == {"0", "4"}
+        assert path.with_suffix(".edl").is_file()
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=tmp_path))
     Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -83,3 +90,41 @@ def test_failure_hides_signed_urls():
     cmd = ["ffmpeg", "-i", "https://host/video?token=secret"]
     assert engine.failure(subprocess.CalledProcessError(1, cmd)) == "ffmpeg 退出码 1"
     assert engine.failure(subprocess.TimeoutExpired(cmd, 120)) == "ffmpeg 超时（120 秒）"
+
+
+def test_chinese_groups(tmp_path):
+    for name in ("鱿鱼游戏第09集.mp4", "鱿鱼游戏 - 第2集.mkv", "鱿鱼游戏第十话.mp4",
+                 "鱿鱼游戏第二季第九集.mp4", "另一部第09集.mp4", "鱿鱼游戏第十一話.strm"):
+        (tmp_path/name).touch()
+    groups = list(engine.groups(tmp_path, True))
+    assert sorted([n for _, n in g] for g in groups) == [[2, 9, 10, 11], [9], [9]]
+    assert engine.episode_key(Path("Season 02/剧名 第十二集.mkv")) == (("剧名", 2), 12)
+    assert engine.episode_key(Path("剧名 S02E03 - 第十五集.mkv")) == (("剧名", 2), 3)
+    assert engine.episode_key(Path("电影.2024.1080p.mkv")) == (None, None)
+
+
+def test_reasons_and_legacy_cache(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    cfg = dict(audio=True, hosts="", preview=True)
+    a = tmp_path/"鱿鱼游戏第09集.mp4"
+    a.touch()
+    sig = hashlib.sha256(str((True, "")).encode())
+    sig.update(str((a, 0, a.stat().st_mtime_ns)).encode())
+    (tmp_path/f"season-{sig.hexdigest()}.json").write_text(json.dumps([[str(a), {}]]))
+    def fake(path, hosts, cache, audio, progress):
+        return {"marks": {}, "0": [], "4": []}
+    monkeypatch.setattr(engine, "inspect", fake)
+    def scan():
+        return {p.name: state for g in engine.groups(tmp_path, False)
+                for p, state, _ in engine.analyze(g, cfg, tmp_path, lambda: False)}
+    assert scan()[a.name] == "等待同季其他集"
+    assert scan()[a.name] == "等待同季其他集"
+    (tmp_path/"鱿鱼游戏第九集.mkv").touch()
+    assert scan()[a.name] == "等待同季其他集"
+    (tmp_path/"鱿鱼游戏第10集.mp4").touch()
+    (tmp_path/"未知.mp4").touch()
+    assert scan()[a.name] == "未匹配到重复音频"
+    assert scan()["未知.mp4"] == "未识别集号且无有效章节"
+    cfg["audio"] = False
+    assert scan()[a.name] == "无有效章节，音频匹配已关闭"

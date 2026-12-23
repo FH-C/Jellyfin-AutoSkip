@@ -161,6 +161,43 @@ def inspect(path, hosts, cache, audio, progress=_silent):
     return {**meta, **frames}
 
 
+_NUM = r"(?:\d{1,5}|[零〇一二两三四五六七八九十百千]{1,8})"
+_STANDARD = re.compile(r"s(\d{1,3})[ ._-]*e(\d+)", re.I)
+_LOCAL = re.compile(rf"(?:第\s*({_NUM})\s*季[ ._-]*)?第\s*({_NUM})\s*[集话話回]")
+_SEASON = re.compile(rf"(?:season[ ._-]*(\d+)|第\s*({_NUM})\s*季)", re.I)
+
+
+def number(text):
+    text = text.translate(str.maketrans("零〇一二两三四五六七八九", "001223456789"))
+    if text.isdecimal():
+        return int(text)
+    total, pending, last = 0, "", 10000
+    for char in text:
+        if char.isdecimal():
+            pending += char
+            continue
+        unit = {"十": 10, "百": 100, "千": 1000}[char]
+        if unit >= last or int(pending or 1) > 9:
+            raise ValueError
+        total += int(pending or 1) * unit
+        pending, last = "", unit
+    return total + int(pending or 0)
+
+
+def episode_key(path):
+    stem = path.stem
+    code = _STANDARD.search(stem) or _LOCAL.search(stem)
+    if not code:
+        return None, None
+    folder = _SEASON.fullmatch(path.parent.name)
+    season = code[1] or (next(filter(None, folder.groups())) if folder else "1")
+    title = stem[:code.start()].strip(" ._-【】[]").casefold()
+    try:
+        return (title, number(season)), number(code[2])
+    except ValueError:
+        return None, None
+
+
 def groups(root, strm):
     for folder, _, names in os.walk(root):
         seasons = {}
@@ -169,13 +206,15 @@ def groups(root, strm):
             ext = path.suffix.lower()
             if ext not in VIDEO or (ext == ".strm" and not strm):
                 continue
-            code = re.search(r"s(\d{1,3})e(\d+)", name, re.I)
-            key = (name[:code.start()].casefold(), int(code[1])) if code else None
-            seasons.setdefault(key, []).append((path, int(code[2]) if code else None))
-        yield from seasons.values()
+            key, episode = episode_key(path)
+            seasons.setdefault(key, []).append((path, episode))
+        for group in seasons.values():
+            group.sort(key=lambda pair: pair[1] or 0)
+            yield group
 
 
-def publish(path, marks, cache, preview):
+
+def publish(path, marks, cache, preview, reason="未识别片段"):
     out = path.with_suffix(".edl")
     owner = cache / (hashlib.sha256(str(out).encode()).hexdigest()+".json")
     record = json.loads(owner.read_text()) if owner.exists() else {}
@@ -184,7 +223,7 @@ def publish(path, marks, cache, preview):
                             or out.read_bytes() != record["text"].encode())):
         return "保留已有 EDL"
     if not marks:
-        return "等待匹配" if not existing else "需复核旧 EDL"
+        return reason if not existing else "需复核旧 EDL"
     data = "".join(f"{a:.3f} {b:.3f} {k}\n" for k, (a, b) in sorted(marks.items()))
     if existing and data == record["text"]:
         return "未变化"
@@ -223,6 +262,7 @@ def _detect(group, config, cache, stopped, progress=_silent):
         if stopped():
             return
         marks = item["marks"]
+        attempted = False
         for k in ("0", "4"):
             if k not in item or k in marks:
                 continue
@@ -232,40 +272,67 @@ def _detect(group, config, cache, stopped, progress=_silent):
                 if stopped():
                     return
                 progress(f"组内 {i+1}/{len(items)} · {path.name} · 匹配{'片头' if k == '0' else '片尾'}，对照 {other_path.name}")
+                attempted = True
                 result = match(item, other, int(k))
                 if result:
                     marks[k] = result[0]
                     break
-        yield path, "", marks
+        if marks:
+            reason = ""
+        elif not config["audio"]:
+            reason = "无有效章节，音频匹配已关闭"
+        elif ep is None:
+            reason = "未识别集号且无有效章节"
+        elif not any(other_ep != ep for _, other_ep in group):
+            reason = "等待同季其他集"
+        elif not attempted:
+            reason = "邻近集无可用音频指纹"
+        else:
+            reason = "未匹配到重复音频"
+        yield path, reason, marks
 
 
 def analyze(group, config, cache, stopped, progress=_silent):
     # A new episode invalidates the season results, but individual spectra are reused.
     signature = hashlib.sha256(str((config["audio"], config["hosts"])).encode())
+    # Older reports omit the episode classification and the reason for empty results.
+    legacy = signature.copy()
+    signature.update(b"episode-v2")
     try:
-        for path, _ in group:
+        for path, episode in group:
             stat = path.stat()
-            signature.update(str((path, stat.st_size, stat.st_mtime_ns)).encode())
+            identity = str((path, stat.st_size, stat.st_mtime_ns)).encode()
+            legacy.update(identity)
+            signature.update(identity)
+            signature.update(str(episode).encode())
     except OSError:
         yield path, "无法读取文件状态", {}
         return
     report = cache / ("season-"+signature.hexdigest()+".json")
+    old = cache / ("season-"+legacy.hexdigest()+".json")
+    results = None
     if report.exists():
+        results = [(Path(p), reason, m) for p, reason, m in json.loads(report.read_text())]
+    elif old.exists() and all(re.search(r"s\d{1,3}e\d+", p.name, re.I) for p, _ in group):
+        rows = json.loads(old.read_text())
+        if all(m for _, m in rows):
+            results = [(Path(p), "", m) for p, m in rows]
+    if results is not None:
         progress(f"命中整组缓存，共 {len(group)} 个文件")
-        results = [(Path(p), "", m) for p, m in json.loads(report.read_text())]
     else:
         results = list(_detect(group, config, cache, stopped, progress))
         if stopped():
             return
-        if len(results) == len(group) and all(not error for _, error, _ in results):
+        if len(results) == len(group) and not any(reason.startswith("读取失败") for _, reason, _ in results):
             tmp = report.with_suffix(".tmp")
-            tmp.write_text(json.dumps([(str(p), m) for p, _, m in results]))
+            tmp.write_text(json.dumps([(str(p), reason, m) for p, reason, m in results]))
             tmp.replace(report)
-    for path, error, marks in results:
+    for path, reason, marks in results:
         if stopped():
             return
         try:
-            status = error or publish(path, marks, cache, config["preview"])
+            status = (reason if reason.startswith("读取失败")
+                      else publish(path, marks, cache, config["preview"], reason))
         except Exception as exc:
             status = "写入失败 "+failure(exc)
         yield path, status, marks

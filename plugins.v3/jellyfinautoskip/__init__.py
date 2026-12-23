@@ -16,7 +16,7 @@ FIELDS = {
     "enabled": ("启用插件", False),
     "roots": ("媒体根目录，每行一个绝对路径", ""),
     "preview": ("仅预览，不写入 EDL", True),
-    "audio": ("对 SxxExx 剧集分析重复音频", True),
+    "audio": ("分析同季重复音频（支持 S01E01、第09集、第九话）", True),
     "strm": ("读取 STRM 网络媒体", False),
     "hosts": ("允许的 STRM 主机名，英文逗号分隔", ""),
     "auto": ("整理完成后扫描", True),
@@ -29,7 +29,7 @@ class JellyfinAutoSkip(_PluginBase):
     plugin_name = "Jellyfin 智能跳片"
     plugin_desc = "从章节和同季重复音频生成片头片尾 EDL，支持本地视频与 STRM。"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "0.1.1"
+    plugin_version = "0.1.2"
     plugin_author = "FH-C"
     author_url = "https://github.com/FH-C"
     plugin_config_prefix = "jellyfinautoskip_"
