@@ -52,3 +52,16 @@ def test_index_paging():
     def fetch(route,**q):
         return dict(Items=[dict(Id=q["StartIndex"])],TotalRecordCount=3)
     assert len(list(inventory(fetch,lambda:False,lambda x:None)))==3
+
+
+def test_offset_and_conflicting_titles(tmp_path):
+    index = {}
+    for name in ("Yes,Minister.S01E20.mkv","Yes,Prime.Minister.S01E20.mkv"):
+        path = tmp_path/name
+        path.write_bytes(b"a")
+        index[path] = dict(Type="Episode", SeriesId="same", SeriesName="both", IndexNumber=20,
+                           ParentIndexNumber=1, RunTimeTicks=123, MediaStreams=[dict(Type="Video"),dict(Type="Audio")])
+    report = audit.audit([tmp_path],index,tmp_path,"quick",lambda:False,lambda msg:None)
+    assert report["stats"]["起始段"]==19
+    assert report["stats"].get("疑似缺集",0)==report["stats"]["重复组"]==0
+    assert len(report["issues"]["同集号但剧名不同，请核对刮削"])==1

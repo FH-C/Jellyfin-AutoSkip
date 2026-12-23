@@ -178,7 +178,11 @@ def audit(roots, index, cache, mode, stopped, progress):
                 issues["文件或探测异常"].append(f"{type(exc).__name__} · {path}")
         issues["目录不可用"].extend(errors)
     for (_,season,title), nums in seasons.items():
-        gaps = sorted(set(range(1,max(nums)+1))-nums)
+        if min(nums)>1:
+            stats["起始段"] += min(nums)-1
+            issues["首集编号大于 1，可能为部分收藏或连续编号"].append(
+                f"{title} · S{season:02} · 从第 {min(nums)} 集开始，前段未计入缺集")
+        gaps = sorted(set(range(min(nums),max(nums)+1))-nums)
         if gaps:
             stats["疑似缺集"] += len(gaps)
             issues["疑似缺集"].append(f"{title} · S{season:02} · 缺 {ranges(gaps)}")
@@ -186,8 +190,18 @@ def audit(roots, index, cache, mode, stopped, progress):
     for paths in copies.values():
         if len(paths)>1:
             groups.add(tuple(sorted(map(str,paths))))
-    issues["疑似重复版本"] = [" ↔ ".join(g) for g in sorted(groups)]
-    stats["重复组"] = len(groups)
+    for group in sorted(groups):
+        titles = set()
+        for name in group:
+            stem = Path(name).stem
+            code = CODE.search(stem)
+            if code and code[1]:
+                title = re.sub(r"[\W_]+", "", stem[:code.start()].casefold())
+                if title:
+                    titles.add(title)
+        kind = "同集号但剧名不同，请核对刮削" if len(titles)>1 else "疑似重复版本"
+        issues[kind].append(" ↔ ".join(group))
+    stats["重复组"] = len(issues["疑似重复版本"])
     for (kind,folder), names in missing.items():
         stats[kind] += len(names)
         nums = [CODE.search(Path(n).stem) for n in names]
