@@ -10,12 +10,15 @@ from app.sdk.events import eventmanager
 from app.sdk.logging import logger
 from app.sdk.plugin import _PluginBase
 
+from .jellyfin import sync
 from .engine import analyze, failure, groups
 
 FIELDS = {
     "enabled": ("启用插件", False),
     "roots": ("媒体根目录，每行一个绝对路径", ""),
     "preview": ("仅预览，不写入 EDL", True),
+    "sync": ("写入 EDL 后自动触发 Jellyfin 媒体分段扫描", True),
+    "server": ("MP 媒体服务器名称，仅一个 Jellyfin 时可留空", ""),
     "audio": ("分析同季重复音频（支持 S01E01、第09集、第九话）", True),
     "strm": ("读取 STRM 网络媒体", False),
     "hosts": ("允许的 STRM 主机名，英文逗号分隔", ""),
@@ -29,7 +32,7 @@ class JellyfinAutoSkip(_PluginBase):
     plugin_name = "Jellyfin 智能跳片"
     plugin_desc = "从章节和同季重复音频生成片头片尾 EDL，支持本地视频与 STRM。"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "0.1.4"
+    plugin_version = "0.1.5"
     plugin_author = "FH-C"
     author_url = "https://github.com/FH-C"
     plugin_config_prefix = "jellyfinautoskip_"
@@ -94,6 +97,7 @@ class JellyfinAutoSkip(_PluginBase):
             progress(f"开始扫描 · {mode} · 音频匹配={cfg['audio']} · STRM={cfg['strm']}")
             cache = self.get_data_path() / "cache-v1"
             cache.mkdir(parents=True, exist_ok=True)
+            pending = cache / "pending-segment-scan"
             for line in cfg["roots"].splitlines():
                 if not line.strip():
                     continue
@@ -110,6 +114,8 @@ class JellyfinAutoSkip(_PluginBase):
                     for path, state, marks in analyze(group, cfg, cache, stopped, progress):
                         completed += 1
                         counts[state] += 1
+                        if state == "已写入" and counts[state] == 1 and cfg["sync"]:
+                            pending.touch()
                         times = " ".join(f"{'片头' if k=='0' else '片尾'} {a:.2f}–{b:.2f}s"
                                          for k, (a, b) in marks.items())
                         detail = f"{path.name} · {state} {times}".rstrip()
@@ -123,6 +129,11 @@ class JellyfinAutoSkip(_PluginBase):
             if stopped():
                 return
             summary = "，".join(f"{k} {v}" for k, v in counts.items()) or "未发现媒体，请检查目录"
+            result = sync(cfg, pending)
+            if result:
+                summary += " · " + result
+                if pending.exists():
+                    logger.warning("[智能跳片] " + result)
             self.save_data("report", [summary, *reversed(recent)])
             progress(f"扫描完成 · 共 {completed} 个文件 · 耗时 {monotonic()-started:.1f} 秒 · {summary}")
         except Exception as exc:
