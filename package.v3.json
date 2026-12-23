@@ -30,5 +30,18 @@
       "v0.1.1": "独立杜比全景声角标，保留 DD+ 或 TrueHD，优先展示 Atmos 样图",
       "v0.1.0": "本地电影、剧集、季海报角标与预览"
     }
+  },
+  "LibraryCheck": {
+    "name": "媒体库体检中心",
+    "description": "只读检查媒体损坏、缺集、重复版本及中文字幕，核对 Jellyfin 索引。",
+    "labels": "媒体库",
+    "version": "0.1.0",
+    "icon": "Moviepilot_A.png",
+    "author": "FH-C",
+    "level": 1,
+    "system_version": ">=3.0.0",
+    "history": {
+      "v0.1.0": "本地媒体体检、抽样解码和索引对照"
+    }
   }
 }
