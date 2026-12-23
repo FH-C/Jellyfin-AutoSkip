@@ -29,7 +29,7 @@ class JellyfinAutoSkip(_PluginBase):
     plugin_name = "Jellyfin 智能跳片"
     plugin_desc = "从章节和同季重复音频生成片头片尾 EDL，支持本地视频与 STRM。"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "0.1.2"
+    plugin_version = "0.1.3"
     plugin_author = "FH-C"
     author_url = "https://github.com/FH-C"
     plugin_config_prefix = "jellyfinautoskip_"

@@ -245,9 +245,8 @@ def publish(path, marks, cache, preview, reason="未识别片段"):
     return "已写入"
 
 
-def _detect(group, config, cache, stopped, progress=_silent):
+def _read_items(group, config, cache, stopped, progress):
     hosts = {h.strip().lower() for h in config["hosts"].split(",")}
-    items = []
     for index, (path, episode) in enumerate(group, 1):
         if stopped():
             return
@@ -255,9 +254,26 @@ def _detect(group, config, cache, stopped, progress=_silent):
             prefix = f"组内 {index}/{len(group)} · {path.name} · "
             item = inspect(path, hosts, cache, config["audio"] and episode is not None,
                            lambda stage: progress(prefix + stage))
-            items.append((path, episode, item))
+            yield path, episode, item, ""
         except Exception as exc:
-            yield path, "读取失败 "+failure(exc), {}
+            yield path, episode, None, "读取失败 "+failure(exc)
+
+
+def _detect(group, config, cache, stopped, progress=_silent, retried=None):
+    items = []
+    retried = retried or {}
+    pending = [(p, ep) for p, ep in group if p not in retried]
+    loaded = dict(retried)
+    for path, _, item, error in _read_items(pending, config, cache, stopped, progress):
+        loaded[path] = (item, error)
+    if stopped():
+        return
+    for path, episode in group:
+        item, error = loaded[path]
+        if error:
+            yield path, error, {}
+        else:
+            items.append((path, episode, item))
     for i, (path, ep, item) in enumerate(items):
         if stopped():
             return
@@ -298,15 +314,20 @@ def analyze(group, config, cache, stopped, progress=_silent):
     # Older reports omit the episode classification and the reason for empty results.
     legacy = signature.copy()
     signature.update(b"episode-v2")
-    try:
-        for path, episode in group:
+    available = []
+    for path, episode in group:
+        try:
             stat = path.stat()
-            identity = str((path, stat.st_size, stat.st_mtime_ns)).encode()
-            legacy.update(identity)
-            signature.update(identity)
-            signature.update(str(episode).encode())
-    except OSError:
-        yield path, "无法读取文件状态", {}
+        except OSError as exc:
+            yield path, "无法读取文件状态 "+failure(exc), {}
+            continue
+        available.append((path, episode))
+        identity = str((path, stat.st_size, stat.st_mtime_ns)).encode()
+        legacy.update(identity)
+        signature.update(identity)
+        signature.update(str(episode).encode())
+    group = available
+    if not group or stopped():
         return
     report = cache / ("season-"+signature.hexdigest()+".json")
     old = cache / ("season-"+legacy.hexdigest()+".json")
@@ -317,16 +338,37 @@ def analyze(group, config, cache, stopped, progress=_silent):
         rows = json.loads(old.read_text())
         if all(m for _, m in rows):
             results = [(Path(p), "", m) for p, m in rows]
+    # Keep partial reports separate so older releases cannot mistake them for complete ones.
+    partial = report.with_suffix(".partial.json")
+    retried = {}
     if results is not None:
         progress(f"命中整组缓存，共 {len(group)} 个文件")
-    else:
-        results = list(_detect(group, config, cache, stopped, progress))
+    elif partial.exists():
+        saved = {Path(p): (reason, marks) for p, reason, marks in json.loads(partial.read_text())}
+        pending = [(p, ep) for p, ep in group if p not in saved]
+        progress(f"命中 {len(saved)} 个文件的匹配结果，仅重试 {len(pending)} 个读取失败项")
+        for path, _, item, error in _read_items(pending, config, cache, stopped, progress):
+            retried[path] = (item, error)
         if stopped():
             return
-        if len(results) == len(group) and not any(reason.startswith("读取失败") for _, reason, _ in results):
-            tmp = report.with_suffix(".tmp")
-            tmp.write_text(json.dumps([(str(p), reason, m) for p, reason, m in results]))
-            tmp.replace(report)
+        if all(error for _, error in retried.values()):
+            results = [(p, *saved[p]) if p in saved else (p, retried[p][1], {}) for p, _ in group]
+        else:
+            progress("此前失败的文件已恢复，更新同组匹配结果")
+    if results is None:
+        results = list(_detect(group, config, cache, stopped, progress, retried))
+        if stopped():
+            return
+        good = [(str(p), reason, m) for p, reason, m in results if not reason.startswith("读取失败")]
+        if len(results) == len(group) and good:
+            target = report if len(good) == len(group) else partial
+            tmp = target.with_suffix(".tmp")
+            tmp.write_text(json.dumps(good))
+            tmp.replace(target)
+            if target == report:
+                partial.unlink(missing_ok=True)
+            else:
+                progress(f"已缓存 {len(good)}/{len(group)} 个文件的匹配结果，下次仅重试读取失败项")
     for path, reason, marks in results:
         if stopped():
             return

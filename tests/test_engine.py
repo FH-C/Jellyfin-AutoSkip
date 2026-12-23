@@ -128,3 +128,56 @@ def test_reasons_and_legacy_cache(tmp_path, monkeypatch):
     assert scan()["未知.mp4"] == "未识别集号且无有效章节"
     cfg["audio"] = False
     assert scan()[a.name] == "无有效章节，音频匹配已关闭"
+
+
+def test_partial_preview_to_write_and_recovery(tmp_path, monkeypatch):
+    group = [(tmp_path/f"Show.S02E{i:02}.mkv", i) for i in range(1, 48)]
+    for path, _ in group:
+        path.touch()
+    bad = group[10][0]
+    reads, comparisons = [], []
+    broken = True
+
+    def inspect(path, *args):
+        reads.append(path)
+        if path == bad and broken:
+            raise subprocess.CalledProcessError(1, ["ffprobe"])
+        return {"marks": {}, "0": path, "4": path}
+
+    def match(left, right, kind):
+        comparisons.append(kind)
+        if kind == 0 and left["0"] == group[0][0]:
+            return ([5, 35], [6, 36])
+
+    monkeypatch.setattr(engine, "inspect", inspect)
+    monkeypatch.setattr(engine, "match", match)
+
+    def scan(preview):
+        cfg = dict(audio=True, hosts="", preview=preview)
+        reads.clear()
+        comparisons.clear()
+        return {p: status for p, status, _ in engine.analyze(group, cfg, tmp_path, lambda: False)}
+
+    assert scan(True)[group[0][0]] == "预览"
+    assert comparisons and not list(tmp_path.glob("*.edl"))
+    states = scan(False)
+    assert reads == [bad] and not comparisons
+    assert states[bad].startswith("读取失败")
+    assert states[group[1][0]] == "未匹配到重复音频"
+    assert group[0][0].with_suffix(".edl").read_text() == "5.000 35.000 0\n"
+    broken = False
+    assert scan(False)[bad] == "未匹配到重复音频"
+    assert comparisons and reads.count(bad) == 1
+    assert scan(False)[group[0][0]] == "未变化"
+    assert not comparisons and not reads
+
+
+def test_missing_file_does_not_block_siblings(tmp_path, monkeypatch):
+    ok = tmp_path/"ok.mkv"
+    ok.touch()
+    missing = tmp_path/"missing.mkv"
+    monkeypatch.setattr(engine, "inspect", lambda *args: {"marks": {"0": [0, 60]}})
+    cfg = dict(audio=True, hosts="", preview=False)
+    result = list(engine.analyze([(missing, 1), (ok, 2)], cfg, tmp_path, lambda: False))
+    assert result[0][1].startswith("无法读取文件状态")
+    assert result[1][1] == "已写入"
