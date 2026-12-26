@@ -76,7 +76,7 @@ class MovieCollection(_PluginBase):
     plugin_name = "电影系列管家"
     plugin_desc = "盘点电影系列和缺片，确认后补订，可单独开启追更、自动补全和 Jellyfin 合集同步。"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "0.1.0"
+    plugin_version = "0.1.1"
     plugin_author = "FH-C"
     author_url = "https://github.com/FH-C"
     plugin_config_prefix = "moviecollection_"
@@ -285,8 +285,12 @@ class MovieCollection(_PluginBase):
             with db.exclusive():
                 if mode in ("scan", "force"):
                     self._queued = 0
+                affected = None
                 try:
                     manager = self._manager(db, cfg)
+                    if mode == "transfer" and db.get("error", key):
+                        # A partial scan cannot clear a previous failure of the complete inventory.
+                        return
                     affected = db.drain("queue/" + key) if mode == "transfer" else None
                     if affected is not None and not affected:
                         return
@@ -296,7 +300,12 @@ class MovieCollection(_PluginBase):
                         automate=mode in ("scheduled", "transfer"),
                         notify=self._notify if mode in ("scheduled", "transfer") else None,
                     )
+                    if not affected and db.has_queue("queue/" + key):
+                        self._queue("transfer", 60)
                 except Exception as exc:
+                    if affected:
+                        for mid in affected:
+                            db.enqueue("queue/" + key, mid)
                     msg = problem(exc)
                     if cfg is self._config:
                         db.put("error", key, msg)

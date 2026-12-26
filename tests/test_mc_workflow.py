@@ -285,3 +285,100 @@ def test_manual_identity_fix_and_removed_movie_hold(fixture):
     assert f.series()["movies"][4]["held"]
     assert f.act("flag", cid=42, mid=5, key="resume", value=True)["message"]
     assert f.series()["movies"][4]["available"]
+
+
+def test_other_library_transfer_never_introduces_unrelated_series(fixture):
+    f = fixture
+    old = init(f)
+    f.mp.calls.clear()
+    f.inst.transferred(SimpleNamespace(event_data=dict(mediainfo=dict(type="电影", tmdb_id=999))))
+    f.jobs.pop("transfer")[1]()
+    assert f.series() == old
+    assert not f.mp.calls
+    assert not f.mp.posts
+
+
+def test_forced_recheck_of_nonempty_drop_keeps_removal_hold(fixture):
+    f = fixture
+    init(f)
+    f.jf.items = f.jf.items[:2]
+    f.inst.run()
+    assert f.inst.state()["error"]
+    f.inst.run("scheduled")
+    assert f.inst.state()["error"]
+    f.inst.run("force")
+    assert not f.inst.state()["error"]
+    s = f.series()
+    assert s["owned"] == 1 and all(m["held"] for m in s["movies"][1:3])
+    assert not f.mp.posts
+
+
+def test_error_not_reset_by_partial_event_and_queue_recovered(fixture):
+    f = fixture
+    init(f)
+    f.mp.broken = True
+    f.inst.run("force")
+    f.inst.transferred(SimpleNamespace(event_data=dict(mediainfo=dict(type="电影", tmdb_id=5))))
+    f.mp.broken = False
+    f.jobs.pop("transfer")[1]()
+    assert f.inst.state()["error"]
+    f.inst.run("force")
+    assert not f.inst.state()["error"]
+    f.jobs.pop("transfer")[1]()
+    assert f.series()["movies"][4]["status"] == "待入库"
+
+
+def test_confirmed_processing_without_subscription_is_not_resubmitted(fixture):
+    f = fixture
+    init(f)
+
+    def post(row):
+        f.mp.posts.append(row["id"])
+        f.mp.state[5] = dict(subscribed=False, downloading=True)
+        return "42"
+
+    f.mp.subscribe = post
+    token = f.act("preview", cid=42, ids=[5])["token"]
+    assert f.act("subscribe", token=token, ids=[5])["results"][0]["message"] == "已在处理"
+    f.mp.state.pop(5)
+    f.inst.run("scheduled")
+    assert f.series()["movies"][4]["held"]
+    assert f.act("preview", cid=42, ids=[5]).get("error")
+    assert f.mp.posts == [5]
+
+
+def test_new_installment_invalidates_only_affected_collection(fixture):
+    f = fixture
+    init(f)
+    members = f.mp.members
+    f.mp.calls.clear()
+    f.mp.members = lambda cid: members(cid) + [dict(id=9, title="远航 9", date="2022-06-01")]
+    f.jf.items.append(item(9, "movie-9.mkv"))
+    f.inst.transferred(SimpleNamespace(event_data=dict(mediainfo=dict(type="电影", tmdb_id=9))))
+    f.jobs.pop("transfer")[1]()
+    assert f.series()["owned"] == 4 and f.series()["total"] == 7
+    assert f.mp.calls == [("detail", 9), ("members", 42)]
+    assert not f.mp.posts
+
+
+def test_incomplete_series_page_stops_writes_until_full_scan(fixture):
+    f = fixture
+    old = init(f)
+    members = f.mp.members
+    f.mp.members = lambda cid: members(cid)[:3]
+    f.inst.run("force")
+    assert f.inst.state()["error"]
+    assert f.series() == old and not f.series()["complete"]
+    assert "error" in f.act("preview", cid=42, ids=[5])
+
+
+def test_acknowledged_history_never_bypasses_active_task_check(fixture):
+    f = fixture
+    f.mp.state[5] = dict(historical=True, uncertain="仅有历史记录")
+    init(f)
+    assert f.series()["movies"][4]["held"]
+    assert f.act("flag", cid=42, mid=5, key="resume", value=True)["message"]
+    token = f.act("preview", cid=42, ids=[5])["token"]
+    f.mp.state[5] = dict(downloading=True)
+    assert f.act("subscribe", token=token, ids=[5])["results"][0]["message"] == "下载中"
+    assert not f.mp.posts

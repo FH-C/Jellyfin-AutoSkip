@@ -225,6 +225,12 @@ class Client:
         if not dates:
             raw = (row.get("tmdb_info") or {}).get("release_dates") or {}
             dates = [r for area in raw.get("results", []) for r in area.get("release_dates", [])]
+        if not dates and self.tmdb:
+            # Some MP installations cache the unexpanded TMDB movie record.
+            row = self.api(f"/media/{mid}", media_source=SOURCE, type_name="movie")
+            if _movie(row)["id"] != mid:
+                return False
+            dates = row.get("release_dates") or []
         return any(
             _id(r.get("type")) in (4, 5) and "" < _day(r.get("date") or r.get("release_date")) <= today
             for r in dates
@@ -359,6 +365,7 @@ class Client:
         for mid in history:
             state = states[mid]
             if not any(state.values()):
+                state["historical"] = True
                 state["uncertain"] = "MP 有历史记录，未确认入库或在途状态"
         return states
 

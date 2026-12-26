@@ -61,6 +61,7 @@ class Store:
 
     def put_many(self, records):
         with self.transaction(True) as db:
+            db.execute("DELETE FROM records WHERE bucket='ticket' AND stamp<?", (time.time() - 600,))
             db.executemany(
                 "INSERT OR REPLACE INTO records VALUES(?,?,?,?)",
                 [
@@ -86,6 +87,10 @@ class Store:
     def enqueue(self, bucket, mid):
         self.put(bucket, mid, True)
 
+    def has_queue(self, bucket):
+        with self.transaction() as db:
+            return bool(db.execute("SELECT 1 FROM records WHERE bucket=? LIMIT 1", (bucket,)).fetchone())
+
     def drain(self, bucket):
         with self.transaction(True) as db:
             ids = {int(k) for (k,) in db.execute("SELECT key FROM records WHERE bucket=?", (bucket,))}
@@ -97,8 +102,14 @@ class Store:
             return dict(
                 db.execute("""SELECT movie, state FROM journal WHERE
                 id IN (SELECT max(id) FROM journal GROUP BY movie)
-                AND state IN ('提交中','结果待确认','新增','已存在','已取消')""")
+                AND state NOT IN ('已入库','已解除')""")
             )
+
+    def spent(self, day):
+        with self.transaction() as db:
+            return db.execute(
+                "SELECT count(*) FROM journal WHERE automatic=1 AND day=?", (day,)
+            ).fetchone()[0]
 
     def reserve(self, mid, day, limit=None):
         with self.transaction(True) as db:

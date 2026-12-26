@@ -199,7 +199,7 @@ class Manager:
         self.db.put(kind, key, data)
         return data
 
-    def source(self, local=True):
+    def source(self, local=True, confirm_drop=False):
         self.check()
         items = self.jf.movies(self.cfg["libraries"])
         idx = inventory.index(
@@ -211,7 +211,14 @@ class Manager:
         idx["count"] = len(items)
         old = self.db.get("snapshot", self.scope, {})
         if old and old["count"] and len(items) < old["count"] * 0.7:
-            raise Refusal("电影库条目数骤减，请检查挂载和权限，确认后重新建立库存基线")
+            fingerprint = identity(sorted(i["Id"] for i in items))
+            prior = self.db.get("drop", self.scope, ttl=1800)
+            if not (confirm_drop and items and prior == fingerprint):
+                self.db.put("drop", self.scope, fingerprint)
+                raise Refusal(
+                    f"电影库从 {old['count']} 条降至 {len(items)} 条。请检查挂载和权限，若确实移出可在 30 分钟内强制刷新确认。空库禁止覆盖"
+                )
+
         if not local:
             # No filesystem walk on submit. Retain local-only evidence from the last scan.
             idx["pending"].update(old.get("pending", []))
@@ -226,7 +233,10 @@ class Manager:
         details, failed = {}, {}
         seeds = set(idx["owned"]) | set(idx["blocked"]) | idx["pending"]
         if affected:
-            seeds = set(affected)
+            # MoviePilot transfers cover every library. A transfer alone must not
+            # discover a new series outside the explicitly selected libraries.
+            tracked = {m["id"] for s in old for m in s["movies"]}
+            seeds = set(affected) & (seeds | tracked)
         for i, mid in enumerate(sorted(seeds), 1):
             if i == 1 or not i % 10:
                 self.log(f"核对系列归属 · {i} / {len(seeds)}")
@@ -265,6 +275,10 @@ class Manager:
             life = min(ttl, 86400) if pref.get("follow") or pref.get("automatic") else ttl
             members = self.cached("members", cid, self.mp.members, life)
             present = {m["id"] for m in members}
+            if life and any(c == cid and mid not in present for mid, c in details.items()):
+                # A new sequel can arrive before the collection cache expires.
+                members = self.cached("members", cid, self.mp.members, 0)
+                present = {m["id"] for m in members}
             if not members or any(m["id"] not in present for m in s["movies"]):
                 raise Refusal(f"系列 {cid} 成员缺失，请核对 TMDB 资料后强制刷新")
             if any(c == cid and mid not in present for mid, c in details.items()):
@@ -315,6 +329,11 @@ class Manager:
                         status = dict(status, pending=True)
                     if mid in idx["pending"] or status.get("pending"):
                         past.setdefault("since", time.time())
+                if status.get("historical") and not owned:
+                    if past.get("checked_history"):
+                        status = dict(status, uncertain="")
+                    else:
+                        past["hold"] = "请核对历史记录后恢复补全"
                 journal = held.get(mid)
                 hold = past.get("hold") or (
                     "已取消，请核对" if journal == "已取消" else "提交记录待核对" if journal else ""
@@ -340,15 +359,30 @@ class Manager:
 
     def scan(self, force=False, affected=None, automate=False, notify=None):
         self.transfer = bool(affected)
-        before = self.db.get("report", self.scope, {}).get("series", [])
+        previous = self.db.get("report", self.scope, {})
+        before = previous.get("series", [])
         if not before:
             affected = None
         self.log("正在读取 Jellyfin 电影库")
-        idx = self.source()
+        idx = self.source(confirm_drop=force and not automate)
         groups, conflicts = self.catalog(idx, before, force, affected)
         self.log("核对 MP 入库、订阅和下载状态")
         changed = self.evaluate(groups, idx, conflicts, affected or ())
-        series = ordered(changed + [s for s in before if s["id"] not in groups])
+        unchanged = [s for s in before if s["id"] not in groups]
+        if affected:
+            # Keep non-targeted series warnings on the review page.
+            for s in unchanged:
+                for m in s["movies"]:
+                    if m.get("review") and not m["owned"]:
+                        idx["issues"].append(
+                            dict(item="", title=m["title"], reason=" · ".join(m["reasons"]))
+                        )
+            idx["issues"].extend(
+                i
+                for i in previous.get("issues", [])
+                if i["title"].startswith("TMDB ") and i["title"][5:] not in {str(mid) for mid in affected}
+            )
+        series = ordered(changed + unchanged)
         self.check()
         snapshot = dict(count=idx["count"], pending=list(idx["pending"]), unresolved=idx["unresolved"])
         report = dict(
@@ -365,6 +399,7 @@ class Manager:
                 ("history", self.scope, self.history),
                 ("scope", self.key, self.scope),
                 ("error", self.key, ""),
+                ("drop", self.scope, None),
             ]
         )
         if notify and self.active():
@@ -420,7 +455,7 @@ class Manager:
                 prefs["ignored_movies"] = sorted(ignored)
             elif key == "resume" and value and row["held"]:
                 self.db.mark([mid], "已解除")
-                self.history.pop(str(mid), None)
+                self.history[str(mid)] = {"checked_history": True}
                 self.db.put("history", self.scope, self.history)
                 # A manual release of a hold must never trigger an automatic retry.
                 prefs["automatic"] = False
@@ -481,8 +516,12 @@ class Manager:
     def submit(self, series, movie, expected=None):
         mid = movie["id"]
         auto = expected is None
+        if self.db.get("error", self.key):
+            raise Refusal("请先完成全库核对")
         if not movie["available"] or series["ignored"]:
             raise Refusal("不在可补清单")
+        if auto and self.db.spent(self.today) >= self.cfg["limit"]:
+            raise Refusal("已达今日自动订阅上限")
         # Repeat the decision under the instance lock. Never trust UI flags.
         settings = self.mp.settings()
         if not auto and expected != settings:
@@ -494,6 +533,8 @@ class Manager:
             if reason:
                 raise Refusal(reason)
         state = self.mp.status([movie])[mid]
+        if not auto and state.get("historical") and self.history.get(str(mid), {}).get("checked_history"):
+            state = dict(state, uncertain="")
         current = movie_state(
             movie, idx, state, self.prefs.get(str(series["id"]), {}), "", self.today, "", False
         )
@@ -565,6 +606,8 @@ class Manager:
             raise Refusal("只能提交预览中的电影")
         self.batch(series, [m for m in series["movies"] if m["id"] in ids], t["settings"])
         self.db.put("report", self.scope, report)
+        summary = Counter(row["message"] for row in self.results)
+        self.log("订阅复核完成 · " + "，".join(f"{k} {v}" for k, v in summary.items()))
         return dict(message=f"已处理 {len(self.results)} 部，请查看结果", results=self.results)
 
     def box(self, series, idx, bind="", choices=None, apply=False, expected=None):

@@ -122,6 +122,13 @@ class PilotTest(unittest.TestCase):
             self.api.return_value = media(9, release_dates=[dict(type=kind, date=day)])
             self.assertIs(self.client.released(9), allowed)
 
+    def test_unexpanded_native_release_data_uses_mp_date(self):
+        self.client.tmdb = lambda mid: dict(id=mid, title="远航", belongs_to_collection=None)
+        self.api.return_value = media(9, release_dates=[dict(type=4, date="2011-01-01")])
+        self.assertTrue(self.client.released(9))
+        self.api.return_value = media(8, release_dates=[dict(type=4, date="2011-01-01")])
+        self.assertFalse(self.client.released(9))
+
     def test_paginated_and_repeated_collections(self):
         first = [media(i) for i in range(1, 21)]
         self.api.side_effect = [first, [media(21, original_title="Voyage", release_date="unknown")]]
