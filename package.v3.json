@@ -58,5 +58,19 @@
     "history": {
       "v0.1.0": "媒体规格评分、按季统计与同片对比"
     }
+  },
+  "MovieCollection": {
+    "name": "电影系列管家",
+    "description": "盘点电影系列和缺片，确认后补订，可单独开启追更、自动补全和 Jellyfin 合集同步。",
+    "labels": "媒体库",
+    "version": "0.1.0",
+    "icon": "Moviepilot_A.png",
+    "author": "FH-C",
+    "level": 1,
+    "release": false,
+    "system_version": ">=3.3.10",
+    "history": {
+      "v0.1.0": "系列海报墙、分段与 STRM 对账、普通订阅、按系列授权和 Jellyfin 合集同步"
+    }
   }
 }
