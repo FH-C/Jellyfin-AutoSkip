@@ -16,5 +16,23 @@
         "timestamp": "2026-12-23T05:07:08Z"
       }
     ]
+  },
+  {
+    "category": "General",
+    "guid": "7207b691-c753-46ac-9865-750ed0f43a25",
+    "name": "CinemaLink",
+    "description": "按指定播放器的电影、儿童媒体库和片尾标记联动客厅灯光与窗帘。",
+    "overview": "客厅影院联动",
+    "owner": "FH-C",
+    "versions": [
+      {
+        "version": "0.1.0.0",
+        "targetAbi": "12.4.0.0",
+        "changelog": "支持按设备和媒体库区分播放、暂停、恢复、片尾和停止状态。",
+        "checksum": "348A30DDB24E8B1F5B0A9BAFFB2934DE",
+        "sourceUrl": "https://raw.githubusercontent.com/FH-C/Jellyfin-AutoSkip/main/jellyfin/CinemaLink-0.1.0.0.zip",
+        "timestamp": "2026-12-26T15:50:32Z"
+      }
+    ]
   }
 ]

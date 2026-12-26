@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <title>影院联动 · CinemaLink</title>
+</head>
+<body>
+<div id="CinemaLinkPage" data-role="page" class="page type-interior pluginConfigurationPage"
+     data-require="emby-input,emby-button,emby-select,emby-checkbox">
+    <style>
+        #CinemaLinkPage .cl {
+            --cl-border: color-mix(in srgb, currentColor 18%, transparent);
+            --cl-soft: color-mix(in srgb, currentColor 6%, transparent);
+            max-width: 850px;
+            margin: auto;
+            padding: 1.2em clamp(.75em, 2.2vw, 1.6em) 3em;
+            line-height: 1.55;
+            overflow-wrap: anywhere;
+        }
+        #CinemaLinkPage .cl * { box-sizing: border-box; }
+        #CinemaLinkPage .cl :is(h1,h2,p,fieldset,dl,dd,ul) { margin: 0; }
+        #CinemaLinkPage .cl h1 { font-size: 1.6em; font-weight: 600; }
+        #CinemaLinkPage .cl h2 { font-size: 1.12em; font-weight: 600; }
+        #CinemaLinkPage .cl :is(section,footer) { border-top: 1px solid var(--cl-border); padding: 1.2em 0; }
+        #CinemaLinkPage .cl fieldset { border: 0; padding: 0; min-width: 0; }
+        #CinemaLinkPage .cl [hidden] { display: none !important; }
+        #CinemaLinkPage .cl :is(header,footer,.cl-line,.cl-choices) { display: flex; align-items: center; flex-wrap: wrap; gap: .75em; }
+        #CinemaLinkPage .cl :is(header,footer,.cl-line) { justify-content: space-between; }
+        #CinemaLinkPage .cl header { padding-bottom: 1em; }
+        #CinemaLinkPage .cl .cl-mode { border-radius: 2em; background: var(--cl-soft); padding: .35em .9em; font-weight: 600; }
+        #CinemaLinkPage .cl .cl-choices { gap: .65em 1.5em; }
+        #CinemaLinkPage .cl .cl-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(208px,100%),1fr)); gap: .9em; }
+        #CinemaLinkPage .cl label { display: block; font-size: .94em; }
+        #CinemaLinkPage .cl label.cl-check { display: flex; gap: .6em; align-items: center; cursor: pointer; }
+        #CinemaLinkPage .cl input[type=checkbox] { margin: 0; width: 18px; height: 18px; appearance: auto; accent-color: #0085ad; flex: none; }
+        #CinemaLinkPage .cl :is(input:not([type=checkbox]), select, button) {
+            font: inherit;
+            color: inherit;
+            border: 1px solid var(--cl-border);
+            background: var(--cl-soft);
+            border-radius: 7px;
+            padding: .6em .75em;
+            min-height: 42px;
+        }
+        #CinemaLinkPage .cl :is(input:not([type=checkbox]),select) { display: block; width: 100%; margin-top: .35em; }
+        #CinemaLinkPage .cl option { color: #142632; background: white; }
+        #CinemaLinkPage .cl :focus-visible { outline: 2px solid #00a4dc; outline-offset: 3px; }
+        #CinemaLinkPage .cl button { cursor: pointer; font-size: .94em; }
+        #CinemaLinkPage .cl button:disabled { cursor: default; opacity: .5; }
+        #CinemaLinkPage .cl button:hover { border-color: currentColor; }
+        #CinemaLinkPage .cl button[type=submit] { background: #006f94; border-color: transparent; color: white; padding-inline: 1.5em; font-weight: 600; }
+        #CinemaLinkPage .cl .cl-help { opacity: .78; font-size: .88em; margin-top: .5em; }
+        #CinemaLinkPage .cl .cl-gap { margin-top: .95em; }
+        #CinemaLinkPage .cl .cl-note { padding: .65em .9em; background: var(--cl-soft); border-inline-start: 3px solid #00a4dc; border-radius: 4px; }
+        #CinemaLinkPage .cl .cl-note[data-alert=true] { border-color: #dc8e19; }
+        #CinemaLinkPage .cl dl { display: grid; grid-template-columns: auto 1fr; gap: .55em 1.1em; font-size: .93em; }
+        #CinemaLinkPage .cl dd { opacity: .84; }
+        #CinemaLinkPage .cl ul { padding: 0; max-height: 21em; overflow: auto; list-style: none; }
+        #CinemaLinkPage .cl li { font-size: .92em; border-bottom: 1px solid var(--cl-border); padding: .55em 0; }
+    </style>
+    <div data-role="content">
+        <div class="content-primary cl">
+            <header>
+                <div><h1>影院联动</h1><p class="cl-help">CinemaLink · Jellyfin 管理员设置</p></div>
+                <span id="clMode" class="cl-mode">正在读取</span>
+            </header>
+            <p id="clLoadError" class="cl-note" data-alert="true" role="alert" hidden></p>
+            <button id="clRetry" type="button" class="cl-gap" hidden>重新读取配置</button>
+            <form id="clForm" autocomplete="off">
+                <fieldset id="clFields" disabled>
+                    <section>
+                        <div class="cl-choices">
+                            <label class="cl-check"><input id="clEnabled" type="checkbox">启用影院联动</label>
+                            <label class="cl-check"><input id="clPreview" type="checkbox" checked>仅预览</label>
+                        </div>
+                        <p id="clPlan" class="cl-note cl-gap" aria-live="polite"></p>
+                        <p class="cl-help">建议先启用预览，在电视播放、暂停并结束一部电影，再到下方刷新记录。关闭或仅预览时均不发送 Webhook。</p>
+                    </section>
+                    <section>
+                        <h2>只响应指定播放器</h2>
+                        <div class="cl-grid cl-gap">
+                            <label>选择播放器
+                                <select id="clDevices"><option value="">手动填写设备 ID</option></select>
+                            </label>
+                            <label>设备 ID（必填）
+                                <input type="text" id="clDeviceId" required spellcheck="false" placeholder="电视端 Jellyfin 的 DeviceId">
+                            </label>
+                        </div>
+                        <p class="cl-help">内置播放按 DeviceId 精确匹配。没看到电视时，先在电视打开 Jellyfin，再刷新下方记录。</p>
+                        <label class="cl-gap">TV 续播桥设备 ID（可选）
+                            <input type="text" id="clBridgeDeviceId" spellcheck="false" placeholder="留空关闭续播桥">
+                        </label>
+                        <p class="cl-help">续播桥按 BridgeDeviceId 精确匹配。只有通过 Jellyfin 认证且设备 ID 完全一致的专用续播桥客户端才能向服务端推送实时播放状态。请使用独立 ID，不能与内置播放器相同，也不能使用 *。</p>
+                        <label class="cl-gap">限定用户（可选）<input id="clUser" type="text" placeholder="留空允许这台设备上的所有用户"></label>
+                    </section>
+                    <section>
+                        <h2>儿童模式</h2>
+                        <p class="cl-help">内置播放和续播桥都优先按儿童库判断。只对选定的媒体库启用，留空关闭儿童模式。不按动画类型判断。</p>
+                        <div class="cl-choices cl-gap" id="clLibraries"></div>
+                        <label class="cl-gap">儿童库名称或 ID
+                            <input id="clKidsLibraries" type="text" placeholder="多项用逗号分隔" spellcheck="false">
+                        </label>
+                    </section>
+                    <section>
+                        <h2>场景映射</h2>
+                        <dl class="cl-gap">
+                            <dt>播放电影</dt><dd>关闭窗帘，切换到影院灯光</dd>
+                            <dt>暂停</dt><dd>将可调光的灯调到 <strong id="clPauseValue">20%</strong></dd>
+                            <dt>继续播放</dt><dd>灯光渐暗，回到影院场景</dd>
+                            <dt>进入片尾</dt><dd>识别到片尾时逐渐亮灯</dd>
+                            <dt>结束播放</dt><dd id="clStopValue">5 秒后恢复原灯光</dd>
+                            <dt>儿童模式</dt><dd>只留环境光，期望亮度 <strong id="clKidsValue">35%</strong>，窗帘保持不动</dd>
+                        </dl>
+                        <div class="cl-grid cl-gap">
+                            <label>暂停亮度（%）<input id="clPausePercent" type="number" min="1" max="100" step="1" value="20" required></label>
+                            <label>儿童环境光（%）<input id="clKidsPercent" type="number" min="1" max="100" step="1" value="35" required></label>
+                            <label>结束延迟（秒）<input id="clStopDelaySeconds" type="number" min="0" max="60" step="1" value="5" required></label>
+                        </div>
+                        <p class="cl-help">亮度是发给接收端的期望值，范围 1–100%。结束延迟为 0–60 秒。实际动作由中枢规则控制。使用米家固定亮度规则时，需重新生成并应用规则，灯光亮度才会改变。对不支持调光的灯，请在中枢使用开关场景。</p>
+                    </section>
+                    <section>
+                        <h2>接收端</h2>
+                        <label class="cl-gap">Webhook 地址
+                            <input id="clWebhookUrl" type="password" spellcheck="false" autocomplete="new-password" placeholder="仅支持 http:// 或 https://">
+                        </label>
+                        <label id="clRemoveLine" class="cl-check cl-gap" hidden><input type="checkbox" id="clRemove">清除已保存的地址</label>
+                        <p class="cl-help">仅正式联动需要地址。请填写可信接收端，妥善保管完整路径。保存配置不会发送测试事件。</p>
+                    </section>
+                    <footer>
+                        <span id="clFeedback" role="status"></span>
+                        <button id="clSave" type="submit">保存设置</button>
+                    </footer>
+                </fieldset>
+            </form>
+            <section>
+                <div class="cl-line">
+                    <h2>最近预览与联动记录</h2>
+                    <button id="clRefresh" type="button" disabled>刷新记录</button>
+                </div>
+                <p id="clFailure" class="cl-note cl-gap" role="alert" data-alert="true" hidden></p>
+                <p id="clEmpty" class="cl-help">尚无记录</p>
+                <ul id="clHistory" aria-label="最近记录"></ul>
+            </section>
+        </div>
+    </div>
+    <script type="text/javascript">
+        (function () {
+            const page = document.querySelector('#CinemaLinkPage');
+            const field = name => page.querySelector('#cl' + name);
+            const pluginId = '7207b691-c753-46ac-9865-750ed0f43a25';
+            const defaults = { Enabled: false, Preview: true, DeviceId: '', BridgeDeviceId: '', User: '', KidsLibraries: '',
+                WebhookUrl: '', PausePercent: 20, KidsPercent: 35, StopDelaySeconds: 5 };
+            const camel = key => key[0].toLowerCase() + key.slice(1);
+            const read = (obj, key, fallback) => obj[key] ?? obj[camel(key)] ?? fallback;
+            let config, libraries = [], generation = 0, revision = 0;
+
+            function note(name, message) {
+                field(name).textContent = message;
+                field(name).hidden = !message;
+            }
+
+            function updated() {
+                const live = field('Enabled').checked && !field('Preview').checked;
+                const stored = !!read(config || {}, 'WebhookUrl', '') && !field('Remove').checked;
+                field('Plan').dataset.alert = String(live);
+                field('Plan').textContent = !field('Enabled').checked ? '保存后关闭联动' : live
+                    ? '保存后将正式发送事件，匹配的播放操作可能改变灯光和窗帘。'
+                    : '保存后仅记录预览，灯光和窗帘保持原状。';
+                field('WebhookUrl').required = live && !stored;
+                field('WebhookUrl').placeholder = stored ? '已保存地址，留空保留' : '仅支持 http:// 或 https://';
+                field('PauseValue').textContent = (field('PausePercent').value || '—') + '%';
+                field('KidsValue').textContent = (field('KidsPercent').value || '—') + '%';
+                const delay = field('StopDelaySeconds').value;
+                field('StopValue').textContent = delay === '0' ? '立即恢复原灯光' : (delay || '—') + ' 秒后恢复原灯光';
+                field('Devices').value = field('DeviceId').value.trim();
+                if (field('Devices').selectedIndex < 0) field('Devices').value = '';
+                const selected = tokens();
+                for (const lib of libraries) lib.input.checked = selected.includes(lib.id) || selected.includes(lib.name);
+            }
+
+            function tokens() {
+                return [...new Set(field('KidsLibraries').value.split(/[,，]/).map(s => s.trim()).filter(Boolean))];
+            }
+
+            function renderChoices(data) {
+                const select = field('Devices');
+                select.replaceChildren(new Option('手动填写设备 ID', ''));
+                for (const device of read(data, 'Devices', [])) {
+                    const id = read(device, 'Id', '');
+                    if (id) select.add(new Option(read(device, 'Name', '播放器') + ' · ' + id, id));
+                }
+                libraries = [];
+                const list = field('Libraries');
+                list.replaceChildren();
+                for (const item of read(data, 'Libraries', [])) {
+                    const id = read(item, 'Id', '');
+                    const name = read(item, 'Name', id);
+                    if (!id) continue;
+                    const label = document.createElement('label');
+                    label.className = 'cl-check';
+                    label.title = id;
+                    const input = document.createElement('input');
+                    input.type = 'checkbox';
+                    input.addEventListener('change', () => {
+                        const choice = tokens().filter(value => value !== id && value !== name);
+                        if (input.checked) choice.push(id);
+                        field('KidsLibraries').value = choice.join(', ');
+                        updated();
+                    });
+                    label.append(input, document.createTextNode(name));
+                    list.append(label);
+                    libraries.push({ id, name, input });
+                }
+                updated();
+            }
+
+            function display(value) {
+                return String(value).replace(/https?:\/\/\S+/gi, '〔地址已隐藏〕');
+            }
+
+            async function refresh() {
+                if (!config) return;
+                const request = ++revision;
+                field('Refresh').disabled = true;
+                try {
+                    const data = await ApiClient.getJSON(ApiClient.getUrl('CinemaLink/Status'));
+                    if (request !== revision) return;
+                    renderChoices(data);
+                    field('Mode').textContent = display(read(data, 'Mode', '状态未知'));
+                    note('Failure', display(read(data, 'LastError', '')));
+                    const history = read(data, 'History', []);
+                    field('Empty').hidden = history.length > 0;
+                    field('History').replaceChildren();
+                    for (const line of history) {
+                        const li = document.createElement('li');
+                        li.textContent = display(line);
+                        field('History').append(li);
+                    }
+                } catch {
+                    if (request !== revision) return;
+                    field('Mode').textContent = '状态未更新';
+                    note('Failure', '读取近况失败，请确认管理员权限和插件状态。当前表单已保留。');
+                } finally {
+                    if (request === revision) field('Refresh').disabled = false;
+                }
+            }
+
+            function loadForm(data) {
+                config = data;
+                for (const [key, fallback] of Object.entries(defaults)) {
+                    const input = field(key);
+                    const value = read(config, key, fallback);
+                    if (typeof fallback === 'boolean') input.checked = value === true;
+                    else input.value = key === 'WebhookUrl' ? '' : value;
+                    input.setCustomValidity('');
+                }
+                field('Remove').checked = false;
+                field('RemoveLine').hidden = !read(config, 'WebhookUrl', '');
+                updated();
+            }
+
+            function reset() {
+                generation++;
+                revision++;
+                config = null;
+                libraries = [];
+                field('Fields').disabled = field('Refresh').disabled = true;
+                field('Form').reset();
+                field('Devices').replaceChildren();
+                field('Libraries').replaceChildren();
+                field('History').replaceChildren();
+                field('Mode').textContent = '正在读取';
+                field('Empty').hidden = false;
+                field('Feedback').textContent = '';
+                field('Retry').hidden = true;
+                note('Failure', '');
+                note('LoadError', '');
+            }
+
+            async function load() {
+                reset();
+                const request = generation;
+                try {
+                    if (typeof ApiClient.getCurrentUser === 'function') {
+                        const user = await ApiClient.getCurrentUser();
+                        if (request !== generation) return;
+                        if (!read(read(user, 'Policy', {}), 'IsAdministrator', false)) throw new Error();
+                    }
+                    const data = await ApiClient.getPluginConfiguration(pluginId);
+                    if (request !== generation) return;
+                    if (!data || typeof data !== 'object') throw new Error();
+                    loadForm(data);
+                    field('Fields').disabled = false;
+                    await refresh();
+                } catch {
+                    if (request !== generation) return;
+                    field('Mode').textContent = '未加载';
+                    note('LoadError', '无法读取配置，请使用 Jellyfin 管理员账号并检查连接。');
+                    field('Retry').hidden = false;
+                }
+            }
+
+            function valid(url) {
+                try {
+                    const parsed = new URL(url);
+                    return /^https?:\/\//i.test(url) && !/\s/.test(url) && !!parsed.hostname &&
+                        !parsed.username && !parsed.password && !parsed.hash;
+                } catch { return false; }
+            }
+
+            async function save(event) {
+                event.preventDefault();
+                if (!config || field('Fields').disabled) return;
+                const request = generation;
+                const data = Object.assign({}, config);
+                for (const [key, fallback] of Object.entries(defaults)) {
+                    const input = field(key);
+                    let value = input.value.trim();
+                    if (key === 'DeviceId' && (!value || value.includes('*'))) {
+                        input.setCustomValidity('请选择播放器或填写准确的设备 ID');
+                    }
+                    if (key === 'BridgeDeviceId' && value && (value.includes('*') || value === field('DeviceId').value.trim())) {
+                        input.setCustomValidity('请填写独立的续播桥设备 ID，不能使用 * 或与内置播放器相同的 ID');
+                    }
+                    if (key === 'WebhookUrl') {
+                        if (!value && !field('Remove').checked) value = read(config, key, '');
+                        if (value && !valid(value)) input.setCustomValidity('请填写有效的 HTTP 或 HTTPS 接收地址');
+                    }
+                    if (key === 'KidsLibraries') value = tokens().join(',');
+                    if (typeof fallback === 'boolean') value = input.checked;
+                    if (typeof fallback === 'number') value = input.valueAsNumber;
+                    const lower = camel(key);
+                    const useCamel = !(key in config) && (lower in config || 'deviceId' in config);
+                    data[useCamel ? lower : key] = value;
+                }
+                if (!field('Form').reportValidity()) return;
+                field('Fields').disabled = true;
+                field('Feedback').textContent = '正在保存…';
+                try {
+                    const result = await ApiClient.updatePluginConfiguration(pluginId, data);
+                    if (request !== generation) return;
+                    loadForm(data);
+                    field('Feedback').textContent = '设置已保存';
+                    if (window.Dashboard && Dashboard.processPluginConfigurationUpdateResult) {
+                        Dashboard.processPluginConfigurationUpdateResult(result);
+                    }
+                    await refresh();
+                } catch {
+                    if (request === generation) field('Feedback').textContent = '未确认保存结果，请重新打开设置核对。';
+                } finally {
+                    if (request === generation) field('Fields').disabled = false;
+                }
+            }
+
+            field('Form').addEventListener('input', event => {
+                field('Feedback').textContent = '';
+                field('DeviceId').setCustomValidity('');
+                field('BridgeDeviceId').setCustomValidity('');
+                field('WebhookUrl').setCustomValidity('');
+                if (event.target === field('Devices')) field('DeviceId').value = field('Devices').value;
+                if (event.target === field('Remove') && field('Remove').checked) field('WebhookUrl').value = '';
+                if (event.target === field('WebhookUrl')) field('Remove').checked = false;
+                if (field('Libraries').contains(event.target)) return;
+                updated();
+            });
+            field('Form').addEventListener('submit', save);
+            field('Refresh').addEventListener('click', refresh);
+            field('Retry').addEventListener('click', load);
+            page.addEventListener('pageshow', load);
+            page.addEventListener('pagehide', reset);
+        })();
+    </script>
+</div>
+</body>
+</html>

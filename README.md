@@ -4,6 +4,8 @@ MoviePilot 端 v0.1.5。读取视频章节，或比较同季不同集重复出�
 
 新增独立插件 [电影系列管家](#独立-mp-插件--电影系列管家) · [电影系列自动补全方案](docs/movie-collection-plan.md)
 
+独立 Jellyfin 插件 [CinemaLink · 客厅影院联动](jellyfin/CinemaLink/README.md) 支持指定电视、儿童媒体库、片尾渐亮和停止后恢复灯光。
+
 ## 安装与试用
 
 1. 在 MoviePilot V3 插件市场添加仓库 `https://github.com/FH-C/Jellyfin-AutoSkip`。也可以用宿主的 `PLUGIN_LOCAL_REPO_PATHS` 指向本仓库根目录。确认 MoviePilot 容器内能运行 `ffmpeg`、`ffprobe`，V3 依赖清单声明了 NumPy。

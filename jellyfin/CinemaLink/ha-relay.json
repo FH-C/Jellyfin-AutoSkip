@@ -1,0 +1,27 @@
+{
+  "alias": "客厅影院 · Jellyfin 事件转发",
+  "description": "仅向米家中枢转发指定的播放事件。场景、条件、计时和设备动作均在中枢。",
+  "triggers": [
+    {
+      "trigger": "webhook",
+      "webhook_id": "REPLACE_WITH_RANDOM_SECRET",
+      "allowed_methods": ["POST"],
+      "local_only": true
+    }
+  ],
+  "conditions": [
+    {
+      "condition": "template",
+      "value_template": "{{ trigger.json is defined and trigger.json is mapping and trigger.json.get('schema') == 1 and trigger.json.get('event') in ['cinema.start','cinema.kids','cinema.pause','cinema.resume','cinema.credits','cinema.stop','cinema.heartbeat'] and trigger.json.get('sent_at') is number and (as_timestamp(now()) - trigger.json.sent_at) | abs < 30 }}"
+    }
+  ],
+  "actions": [
+    {
+      "action": "notify.send_message",
+      "target": {"entity_id": "notify.replace_with_virtual_event_sender"},
+      "data": {"message": "{{ [trigger.json.event] | to_json }}"}
+    }
+  ],
+  "mode": "queued",
+  "max": 8
+}
