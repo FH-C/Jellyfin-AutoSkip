@@ -14,6 +14,39 @@ TAG = re.compile(r"(?i)(?<![a-z\d])s(\d{1,3})[. _-]*e(\d{1,5})(?!\d)")
 KEYS = ("official", "frames", "titles", "skipped", "errors")
 
 
+PART = re.compile(r"(?i)(?<![a-z0-9])part[._ -]*0*([1-9]\d?)(?![a-z0-9])")
+
+
+def parts(item):
+    """只处理 Jellyfin 明确归入同条目的本地分段，不猜相邻的下集。"""
+    current = Path(item.get("Path") or "")
+    seen = {current}
+    for media in item.get("MediaSources") or []:
+        video = Path(media.get("Path") or "")
+        if video in seen or video.parent != current.parent or media.get("Protocol") != "File":
+            continue
+        tag = PART.search(video.stem)
+        if not tag or not TAG.search(video.stem):
+            continue
+
+        def signature(p):
+            return re.sub(r"[ ._-]+", "", PART.sub("", p.stem)).casefold()
+
+        if signature(current) != signature(video):
+            continue
+        seen.add(video)
+        yield (
+            tag.group(1),
+            {
+                **item,
+                "Path": str(video),
+                "RunTimeTicks": media.get("RunTimeTicks") or 0,
+                "MediaSources": [],
+                "ImageTags": {},
+            },
+        )
+
+
 class Scope:
     def __init__(self, cfg):
         self.roots = [self.absolute(s.strip()) for s in cfg["roots"].splitlines() if s.strip()]
@@ -160,6 +193,10 @@ def process(item, cfg, source, scope, backup, preview, mode="auto", titles=True,
         != 1
     ):
         return [], "同名视频共用附属文件，需人工核对"
+    if PART.search(video.stem):
+        titles = False
+        if mode == "auto":
+            mode = "frame"
     want_title = titles and cfg["titles"] is True and placeholder(item)
     want_art = mode != "none" and not (primary(item) and mode != "copy") and not art.has_art(video)
     record = {}
@@ -198,6 +235,28 @@ def process(item, cfg, source, scope, backup, preview, mode="auto", titles=True,
         else:
             changes.append("errors")
             notes.append("保留 NFO（" + status + "）")
+    if mode in ("auto", "frame") and cfg["frames"] is True:
+        for number, segment in parts(item):
+            try:
+                local = scope.locate(segment)
+                if not local or art.has_art(local):
+                    continue
+                if (
+                    sum(
+                        1
+                        for f in local.parent.iterdir()
+                        if f.stem.casefold() == local.stem.casefold() and f.suffix.lower() in VIDEO
+                    )
+                    != 1
+                ):
+                    notes.append("分段版本不唯一")
+                    continue
+                result = picture(local, segment, {}, source, "frame", True, preview)
+            except Exception:
+                result = "error"
+            if result:
+                notes.append("Part " + number + (" 取帧失败" if result == "error" else " 独立截图"))
+                changes.append("errors" if result == "error" else "frames")
     if not preview and set(changes) - {"errors"}:
         try:
             source.refresh(item["Id"], "titles" in changes)
@@ -218,7 +277,7 @@ def run(cfg, source, backup, preview, targets=None, stopped=lambda: False, progr
         else (
             {"id": row["Id"]}
             for row in source.inventory()
-            if not primary(row) or (cfg["titles"] and placeholder(row))
+            if not primary(row) or (cfg["titles"] and placeholder(row)) or any(parts(row))
         )
     )
     for opts in candidates:
@@ -247,7 +306,7 @@ def run(cfg, source, backup, preview, targets=None, stopped=lambda: False, progr
             )
         except Exception as exc:
             changes, note = ["errors"], "未处理（" + type(exc).__name__ + "）"
-        stats.update(set(changes) or ["skipped"])
+        stats.update(changes or ["skipped"])
         details.append({"id": key, "name": name, "note": note, "changes": changes})
     return {
         "time": datetime.now().strftime("%Y-%m-%d %H:%M"),

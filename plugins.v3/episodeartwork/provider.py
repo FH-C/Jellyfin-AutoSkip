@@ -61,7 +61,7 @@ class Provider:
                 EnableImages="true",
                 EnableImageTypes="Primary",
                 EnableUserData="false",
-                Fields="Path,ProviderIds",
+                Fields="Path,ProviderIds,MediaSources",
                 StartIndex=start,
                 Limit=200,
             )
@@ -79,7 +79,19 @@ class Provider:
     def item(self, key):
         if not safe_id(key):
             raise ValueError("无效媒体编号")
-        item = self._get("Items/" + key, EnableUserData="false")
+        # 服务端 API 密钥不绑定用户。单个 /Items/{id} 在此场景会要求 UserId。
+        rows = self._get(
+            "Items",
+            Ids=key,
+            Recursive="true",
+            EnableUserData="false",
+            Fields="Path,ProviderIds,Settings,MediaSources",
+            EnableImages="true",
+            EnableImageTypes="Primary",
+        )["Items"]
+        if len(rows) != 1 or "LockData" not in rows[0]:
+            raise ValueError("条目不可用或无法确认锁定状态")
+        item = rows[0]
         if item.get("Id") != key:
             raise ValueError("媒体编号不一致")
         return item

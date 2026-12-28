@@ -123,3 +123,23 @@ def test_guard(sample):
     source.episode["ImageTags"] = {"Primary": "cover"}
     assert repair.run(cfg, source, backup, False, [{"id": "1", "digest": "0" * 64}])["counts"]["errors"] == 1
     assert not backup.exists() and not source.refreshed
+
+
+def test_segmented_media(sample):
+    cfg, source, backup, video = sample
+    first = video.with_name("测试 S01E02-part1.mp4")
+    second = video.with_name("测试 S01E02-Part02.mp4")
+    video.rename(first)
+    second.write_bytes(b"other")
+    source.episode["Path"] = "/tv/" + first.name
+    source.episode["MediaSources"] = [
+        {"Protocol": "File", "Path": "/tv/" + name, "RunTimeTicks": 90_000_000}
+        for name in (first.name, second.name, second.name, "测试 S01E03-part2.mp4", "other S01E02-part2.mp4")
+    ]
+    result = repair.run(cfg, source, backup, True)
+    assert result["counts"]["frames"] == 2 and result["counts"]["titles"] == 0
+    assert result["counts"]["official"] == 0
+    source.episode["ImageTags"] = {"Primary": "found"}
+    assert repair.run(cfg, source, backup, True)["counts"]["frames"] == 1
+    second.with_suffix(".jpg").write_bytes(b"original")
+    assert repair.run(cfg, source, backup, True)["counts"]["frames"] == 0

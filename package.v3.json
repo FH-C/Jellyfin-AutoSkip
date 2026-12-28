@@ -78,12 +78,13 @@
     "name": "剧集补全",
     "description": "从 TMDB 补单集剧照，缺图时取本集画面。只补明确的占位标题，保留原有图片。",
     "labels": "媒体库",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "icon": "Moviepilot_A.png",
     "author": "FH-C",
     "level": 1,
     "system_version": ">=3.0.0",
     "history": {
+      "v0.1.1": "兼容 Jellyfin 服务密钥查询，同一集的 Part 分段独立取帧，不改分段标题",
       "v0.1.0": "支持本地剧集预览、官方图、单集截图、NFO 标题备份和 Jellyfin 单集刷新"
     }
   }

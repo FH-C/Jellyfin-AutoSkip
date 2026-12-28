@@ -38,7 +38,7 @@ class EpisodeArtwork(_PluginBase):
     plugin_name = "剧集补全"
     plugin_desc = "从 TMDB 补单集剧照，缺图时取本集画面。只补明确的占位标题，保留原有图片。"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "0.1.0"
+    plugin_version = "0.1.1"
     plugin_author = "FH-C"
     author_url = "https://github.com/FH-C"
     plugin_config_prefix = "episodeartwork_"
