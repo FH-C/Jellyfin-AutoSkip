@@ -76,14 +76,15 @@
   },
   "EpisodeArtwork": {
     "name": "剧集补全",
-    "description": "从 TMDB 补单集剧照，缺图时取本集画面。只补明确的占位标题，保留原有图片。",
+    "description": "从 TMDB 补单集剧照，缺图时取本集画面。支持在指定目录内清理片源英文前缀、补中文集名。",
     "labels": "媒体库",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "icon": "Moviepilot_A.png",
     "author": "FH-C",
     "level": 1,
     "system_version": ">=3.0.0",
     "history": {
+      "v0.1.2": "支持指定中文剧集目录，核对期次后清理英文片源前缀，补建缺失的单集 NFO，识别分辨率占位名，支持管理员按 IMDb 校对电影 NFO",
       "v0.1.1": "兼容 Jellyfin 服务密钥查询，同一集的 Part 分段独立取帧，不改分段标题",
       "v0.1.0": "支持本地剧集预览、官方图、单集截图、NFO 标题备份和 Jellyfin 单集刷新"
     }

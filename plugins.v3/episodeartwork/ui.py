@@ -3,6 +3,7 @@
 DEFAULTS = {
     "enabled": False,
     "roots": "",
+    "chinese_roots": "",
     "server": "",
     "mapping": "",
     "titles": True,
@@ -81,9 +82,14 @@ def form():
         _alert("只检查指定目录内已被 Jellyfin 收录的本地剧集。已有图片和视频文件保持原样。", "secondary"),
         {"component": "VCardText", "props": {"class": "px-0 py-2 font-weight-medium"}, "text": "补全方式"},
         _switch("frames", "TMDB 缺图或集号冲突时，从本集截取画面"),
-        _switch("titles", "补全 NFO 中的「第 X 集」占位标题"),
+        _switch("titles", "补全单集标题"),
+        _path_field("chinese_roots", "中文剧集目录 · 可选，每行一个 MP 目录", "/media/电视剧/国产剧"),
         _alert(
-            "优先使用 TMDB 单集剧照，截图会调用 FFmpeg。仅在季集匹配可靠时修改已有 NFO，写入前自动备份，保留其他标题。",
+            "留空时只补已有 NFO 的「第 X 集」占位名。指定中文目录后，还可为带英文片源前缀的中文期名新建 NFO，"
+            "并在剧情与季集一致时替换 EP 加分辨率的占位名。混合语言的目录请按剧填写。"
+        ),
+        _alert(
+            "优先使用 TMDB 单集剧照，截图会调用 FFmpeg。仅在季集匹配可靠时写入 NFO，替换前自动备份，保留其他标题。",
             "secondary",
             **{"class": "mt-2 text-break"},
         ),

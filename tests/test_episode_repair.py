@@ -143,3 +143,153 @@ def test_segmented_media(sample):
     assert repair.run(cfg, source, backup, True)["counts"]["frames"] == 1
     second.with_suffix(".jpg").write_bytes(b"original")
     assert repair.run(cfg, source, backup, True)["counts"]["frames"] == 0
+
+
+def test_chinese_scope_and_edition(sample):
+    cfg, source, backup, video = sample
+    nfo = video.with_suffix(".nfo")
+    nfo.unlink()
+    source.episode.update(Name="Sample Show S01E28 第3期纯享下集 风起", ImageTags={"Primary": "found"})
+    source.season = lambda *_: {2: {"id": 3002, "name": "第3期（四）另一集", "runtime": 30}}
+    assert repair.run(cfg, source, backup, False)["episodes"] == 0
+    cfg["chinese_roots"] = str(video.parent)
+    assert repair.run(cfg, source, backup, True)["counts"]["titles"] == 1
+    assert not nfo.exists() and not source.refreshed
+    assert repair.run(cfg, source, backup, False)["counts"]["titles"] == 1
+    assert "<title>第3期纯享下集 风起</title>" in nfo.read_text()
+    assert "<episode>2</episode>" in nfo.read_text()
+    assert repair.run(cfg, source, backup, False)["counts"]["titles"] == 0
+    assert len(source.refreshed) == 1
+
+
+def test_chinese_uses_local_identity(sample):
+    cfg, source, backup, video = sample
+    cfg["chinese_roots"] = str(video.parent)
+    source.episode.update(Name="Sample S01E41 第3期（一）风起 远航", ImageTags={"Primary": "found"})
+    source.season = lambda *_: {2: {"id": 3002, "name": "第3期（一）风起", "runtime": 30}}
+    nfo = video.with_suffix(".nfo")
+    old = nfo.read_bytes()
+    assert repair.run(cfg, source, backup, False)["counts"]["titles"] == 0
+    assert nfo.read_bytes() == old
+    nfo.unlink()
+    assert repair.run(cfg, source, backup, False)["counts"]["titles"] == 1
+    assert "<title>第3期（一）风起</title>" in nfo.read_text()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"Name": "Sample S02E22 第3期（一）远航"},
+        {"IndexNumber": 3},
+        {"SeriesName": "其他"},
+        {"LockData": True},
+        {"Name": "A级计划"},
+        {"Name": "Sample S01E22"},
+        {"MediaSources": [{}, {}]},
+        {"Name": "Sample S01E22 其他英文章节"},
+    ],
+)
+def test_keep_uncertain_chinese_names(sample, change):
+    cfg, source, backup, video = sample
+    cfg["chinese_roots"] = str(video.parent)
+    source.episode.update(Name="Sample S01E22 第3期（一）风起", ImageTags={"Primary": "found"})
+    source.episode.update(change)
+    nfo = video.with_suffix(".nfo")
+    nfo.unlink()
+    assert repair.run(cfg, source, backup, False)["counts"]["titles"] == 0
+    assert not nfo.exists()
+
+
+def test_only_explicit_prelude(sample):
+    cfg, source, backup, video = sample
+    cfg["chinese_roots"] = str(video.parent)
+    new = video.with_name("测试 - S01E00.mp4")
+    video.rename(new)
+    source.episode.update(Name="Sample S01E01", IndexNumber=0, Path="/tv/" + new.name)
+    target = {"id": source.episode["Id"], "picture": "none"}
+    assert repair.run(cfg, source, backup, False, [target])["counts"]["titles"] == 0
+    target["confirmed_prelude"] = True
+    assert repair.run(cfg, source, backup, False, [target])["counts"]["titles"] == 1
+    assert "<title>先导片</title>" in new.with_suffix(".nfo").read_text()
+
+
+def test_release_needs_plot_and_season(sample):
+    cfg, source, backup, video = sample
+    cfg["chinese_roots"] = str(video.parent)
+    new = video.parent / "s1" / "EP02.HD1080p.mp4"
+    new.parent.mkdir()
+    video.rename(new)
+    nfo = new.with_suffix(".nfo")
+    nfo.write_bytes(video.with_suffix(".nfo").read_bytes().replace(b"Episode 2", new.stem.encode()))
+    plot = "这一集剧情内容用于同时核对视频、原始文件和中文来源信息。"
+    source.episode.update(
+        Name=new.stem, Path="/tv/s1/" + new.name, ProviderIds={}, ImageTags={"Primary": "a"}
+    )
+    source.season = lambda *_: {2: {"id": 3002, "name": "新的旅程", "runtime": 30, "overview": plot}}
+    assert repair.run(cfg, source, backup, False)["counts"]["titles"] == 0
+    source.episode.update(Overview=plot)
+    assert repair.run(cfg, source, backup, False)["counts"]["titles"] == 1
+    assert "<title>新的旅程</title>" in nfo.read_text()
+
+
+def test_chinese_skip_english_source(sample):
+    cfg, source, backup, video = sample
+    cfg["chinese_roots"] = str(video.parent)
+    source.season = lambda *_: {2: {"id": 3002, "name": "Journey", "runtime": 30}}
+    assert repair.run(cfg, source, backup, False)["counts"]["titles"] == 0
+    assert b"Episode 2" in video.with_suffix(".nfo").read_bytes()
+
+
+def test_chinese_movie_only_by_explicit_request(sample):
+    cfg, source, backup, video = sample
+    imdb = "tt0000045"
+    source.episode.update(
+        Type="Movie",
+        Name="A Story",
+        ProductionYear=2020,
+        ProviderIds={"Tmdb": "23", "Imdb": imdb},
+        ImageTags={"Primary": "found"},
+    )
+    movie = {
+        "title": "海湾",
+        "id": 84,
+        "release_date": "2020-01-01",
+        "runtime": 30,
+        "imdb_id": imdb,
+        "production_countries": [{"iso_3166_1": "CN"}],
+    }
+    source.movie = lambda _: movie
+    nfo = video.with_suffix(".nfo")
+    raw = (
+        b"<movie><title>A Story</title><tmdbid>23</tmdbid><imdbid>tt0000045</imdbid>"
+        b'<uniqueid type="tmdb">23</uniqueid><country>China</country><year>2020</year></movie>'
+    )
+    nfo.write_bytes(raw)
+    target = {
+        "id": source.episode["Id"],
+        "picture": "none",
+        "digest": sha256(raw).hexdigest(),
+        "movie_tmdb": "84",
+    }
+    assert repair.run(cfg, source, backup, False, [target])["counts"]["skipped"] == 1
+    cfg["chinese_roots"] = str(video.parent)
+    assert repair.run(cfg, source, backup, False, [target])["counts"]["skipped"] == 1
+    target["correct_movie_id"] = True
+    for field, value in [
+        ("id", 7),
+        ("imdb_id", "tt0000046"),
+        ("release_date", "2021-01-01"),
+        ("runtime", 3),
+        ("production_countries", []),
+        ("title", "Story"),
+    ]:
+        old = movie[field]
+        movie[field] = value
+        assert repair.run(cfg, source, backup, False, [target])["counts"]["skipped"] == 1
+        movie[field] = old
+    assert repair.run(cfg, source, backup, True, [target])["counts"]["titles"] == 1
+    assert nfo.read_bytes() == raw
+    assert repair.run(cfg, source, backup, False, [target])["counts"]["titles"] == 1
+    assert nfo.read_bytes() == raw.replace(b"A Story", "海湾".encode()).replace(b">23<", b">84<")
+    assert (backup / (target["digest"] + ".nfo")).read_bytes() == raw
+    assert not source.refreshed

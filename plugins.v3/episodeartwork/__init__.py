@@ -19,6 +19,9 @@ class Target(BaseModel):
     id: str = Field(pattern="^[0-9a-f]{32}$")
     picture: Literal["auto", "frame", "none", "copy"] = "auto"
     titles: bool = True
+    confirmed_prelude: bool = False
+    movie_tmdb: str = Field(default="", pattern="^([1-9][0-9]{0,9})?$")
+    correct_movie_id: bool = False
     digest: str = Field(default="", pattern="^([0-9a-f]{64})?$")
 
 
@@ -36,9 +39,9 @@ def admin(user=Depends(verify_token)):
 
 class EpisodeArtwork(_PluginBase):
     plugin_name = "剧集补全"
-    plugin_desc = "从 TMDB 补单集剧照，缺图时取本集画面。只补明确的占位标题，保留原有图片。"
+    plugin_desc = "从 TMDB 补单集剧照，缺图时取本集画面。支持在指定目录内清理片源英文前缀、补中文集名。"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "0.1.1"
+    plugin_version = "0.1.2"
     plugin_author = "FH-C"
     author_url = "https://github.com/FH-C"
     plugin_config_prefix = "episodeartwork_"

@@ -85,7 +85,7 @@ class Provider:
             Ids=key,
             Recursive="true",
             EnableUserData="false",
-            Fields="Path,ProviderIds,Settings,MediaSources",
+            Fields="Path,ProviderIds,Settings,MediaSources,Overview",
             EnableImages="true",
             EnableImageTypes="Primary",
         )["Items"]
@@ -113,6 +113,11 @@ class Provider:
                 number = data.get("episode_number")
                 results[number] = data if number not in results else {}
         return results
+
+    def movie(self, tmdb):
+        from app.schemas.types import MediaType
+
+        return self.chain.tmdb_info(tmdbid=int(tmdb), mtype=MediaType.MOVIE) or {}
 
     def official(self, still):
         from app.sdk.config import settings

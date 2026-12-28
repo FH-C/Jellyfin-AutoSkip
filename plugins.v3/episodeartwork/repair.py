@@ -7,9 +7,18 @@ from hashlib import sha256
 from pathlib import Path
 
 from . import art
-from .sidecar import _placeholder, _source, patch_title
+from .sidecar import (
+    _HAN,
+    _RELEASE,
+    _VIDEO,
+    _placeholder,
+    _source,
+    create_title,
+    patch_movie,
+    patch_title,
+)
 
-VIDEO = {".mkv", ".mp4", ".ts", ".m2ts", ".mov", ".avi", ".m4v", ".flv", ".webm", ".mpg", ".mpeg", ".wmv"}
+VIDEO = _VIDEO - {".strm"}
 TAG = re.compile(r"(?i)(?<![a-z\d])s(\d{1,3})[. _-]*e(\d{1,5})(?!\d)")
 KEYS = ("official", "frames", "titles", "skipped", "errors")
 
@@ -52,6 +61,11 @@ class Scope:
         self.roots = [self.absolute(s.strip()) for s in cfg["roots"].splitlines() if s.strip()]
         if not self.roots or any(not p.is_dir() or p.resolve() != p for p in self.roots):
             raise ValueError("请填写可访问的电视剧目录")
+        self.chinese = [
+            self.absolute(s.strip()) for s in (cfg.get("chinese_roots") or "").splitlines() if s.strip()
+        ]
+        if any(not any(p.is_relative_to(root) for root in self.roots) for p in self.chinese):
+            raise ValueError("中文剧集目录需要在电视剧目录内")
         self.mapping = []
         for line in cfg["mapping"].splitlines():
             if not line.strip():
@@ -67,8 +81,9 @@ class Scope:
             raise ValueError("路径必须为绝对目录")
         return p
 
-    def locate(self, item):
-        if item.get("Type") != "Episode" or item.get("LocationType") not in (None, "FileSystem"):
+    def locate(self, item, *, movie=False):
+        kind = "Movie" if movie else "Episode"
+        if item.get("Type") != kind or item.get("LocationType") not in (None, "FileSystem"):
             return None
         path = Path(item.get("Path") or "")
         if not path.is_absolute() or ".." in path.parts or path.suffix.lower() not in VIDEO:
@@ -84,7 +99,7 @@ class Scope:
         return path
 
 
-def match(item, video, source):
+def match(item, video, source, *, release=False):
     """有效单集 ID 冲突时拒绝。没有 ID 时还要核对文件名、季集和时长。"""
     season, number = item.get("ParentIndexNumber"), item.get("IndexNumber")
     if not all(type(n) is int and n > 0 for n in (season, number)):
@@ -109,7 +124,20 @@ def match(item, video, source):
         return {}
     minutes = (item.get("RunTimeTicks") or 0) / 600_000_000
     expected = record.get("runtime") or 0
-    if not same_id and not (len(tags) == 1 and expected and minutes):
+    if release:
+        # 旧式 EP 文件名未标季号，额外核对季目录和完整剧情，不能仅凭时长认领。
+        folder = re.fullmatch(r"(?i)s(?:eason)?[ ._-]*([0-9]{1,3})", video.parent.name)
+        plot = (item.get("Overview") or "").strip()
+        if not (
+            folder
+            and int(folder[1]) == season
+            and expected
+            and minutes
+            and len(plot) >= 20
+            and plot == (record.get("overview") or "").strip()
+        ):
+            return {}
+    elif not same_id and not (len(tags) == 1 and expected and minutes):
         return {}
     if minutes and expected and abs(minutes - expected) > 2:
         return {}
@@ -125,8 +153,62 @@ def placeholder(item):
     return type(number) is int and number > 0 and _placeholder(item.get("Name") or "", number)
 
 
-def title(video, item, record, backup, preview, expected):
-    if not record.get("name") or not placeholder(item):
+_PREFIX = re.compile(
+    r"(?i)[a-z][a-z0-9 .,'’:&!-]*?\s+S([0-9]{1,3})E[0-9]{1,5}(?:\s+((?:第\s*\d+\s*期|先导).*))?"
+)
+_ISSUE = re.compile(r"第\s*(\d+)\s*期\s*(纯享)?\s*(?:[（(]([一二三四五六七八九十上下\d]+)[）)]|([上下])集?)?")
+
+
+def chinese_candidate(item):
+    name = item.get("Name") or ""
+    return bool(_RELEASE.fullmatch(name) or _PREFIX.fullmatch(name))
+
+
+def chinese_title(video, item, source, confirmed_prelude):
+    """仅使用本地季集号。片源可能把多种版本混排，片源序号不作为单集身份。"""
+    season, number = item.get("ParentIndexNumber"), item.get("IndexNumber")
+    if not (type(season) is int and season > 0 and type(number) is int and number >= 0):
+        return "", ""
+    if item.get("IndexNumberEnd") not in (None, number) or len(item.get("MediaSources") or []) > 1:
+        return "", ""
+    series = item.get("SeriesName") or ""
+    if not item.get("SeriesId") or not _HAN.search(series):
+        return "", ""
+    name = item.get("Name") or ""
+    release = _RELEASE.fullmatch(name)
+    if release and int(release[1]) == number and video.stem == name:
+        record = match(item, video, source, release=True)
+        text = record.get("name") or ""
+        return (text, name) if _HAN.search(text) else ("", "")
+
+    prefix = _PREFIX.fullmatch(name)
+    if not prefix or int(prefix[1]) != season or not video.stem.startswith(series):
+        return "", ""
+    if [(int(s), int(e)) for s, e in TAG.findall(video.stem)] != [(season, number)]:
+        return "", ""
+    if re.search(r"(?i)s\d+e\d+[- ]+e?\d+", video.stem):
+        return "", ""
+    suffix = prefix[2]
+    if not suffix:
+        # 第零集可能是花絮，只有管理员已从外部确认的单个条目才写先导片。
+        return ("先导片", "") if number == 0 and confirmed_prelude is True else ("", "")
+    suffix = " ".join(suffix.split())
+    issue = _ISSUE.match(suffix)
+    if issue and number > 0:
+        # 只在本地文件身份、时长、期次、版本和上下集均相符时采用精简的中文来源名。
+        try:
+            record = match({**item, "Name": suffix}, video, source)
+        except Exception:
+            record = {}
+        official = record.get("name") or ""
+        other = _ISSUE.match(official)
+        if other and other.groups() == issue.groups() and record.get("runtime") and item.get("RunTimeTicks"):
+            return official, ""
+    return suffix, ""
+
+
+def title(video, item, record, backup, preview, expected, release_name=""):
+    if not record.get("name") or not (release_name or placeholder(item)):
         return "keep"
     nfo = video.with_suffix(".nfo")
     if not nfo.is_file() or nfo.is_symlink():
@@ -142,6 +224,7 @@ def title(video, item, record, backup, preview, expected):
         expected,
         backup,
         apply=not preview,
+        release_name=release_name,
     )
 
 
@@ -178,8 +261,74 @@ def picture(video, item, record, source, mode, allow_frames, preview):
     return "frames" if art.put(video, art.grab(video, seconds)) == "written" else "error"
 
 
-def process(item, cfg, source, scope, backup, preview, mode="auto", titles=True, expected=""):
-    video = scope.locate(item)
+def movie_title(video, item, source, backup, preview, expected, target, correct_id):
+    """电影仅处理管理员点选、带原始文件摘要且已通过独立 IMDb 编号验证的条目。"""
+    ids = item.get("ProviderIds") or {}
+    imdb, old = ids.get("Imdb") or "", ids.get("Tmdb") or ""
+    year = item.get("ProductionYear")
+    minutes = (item.get("RunTimeTicks") or 0) / 600_000_000
+    if (
+        not expected
+        or not re.fullmatch(r"tt[0-9]{6,12}", imdb)
+        or not old.isdigit()
+        or (target != old and correct_id is not True)
+        or not year
+        or not minutes
+        or len(item.get("MediaSources") or []) > 1
+    ):
+        return [], "电影身份或原始摘要未确认"
+    data = source.movie(target)
+    countries = {c.get("iso_3166_1") for c in data.get("production_countries") or []}
+    if (
+        str(data.get("id")) != target
+        or data.get("imdb_id") != imdb
+        or "CN" not in countries
+        or (data.get("release_date") or "")[:4] != str(year)
+        or abs(minutes - (data.get("runtime") or 0)) > 2
+        or not data.get("runtime")
+    ):
+        return [], "电影来源的编号、年份、出品地或片长不符"
+    text = next((s for s in (data.get("title"), data.get("original_title")) if s and _HAN.search(s)), "")
+    if not text:
+        return [], "来源缺少中文电影名"
+    result = patch_movie(
+        video,
+        old,
+        year,
+        item["Name"],
+        text,
+        expected,
+        backup,
+        apply=not preview,
+        imdb=imdb,
+        new_tmdb=target if target != old else "",
+    )
+    if result in ("ready", "updated"):
+        note = "标题「" + text + "」"
+        if target != old:
+            note += " · TMDB " + old + " → " + target
+        # 纠正编号不可触发整部电影的自动重刮，避免其他元数据被替换。
+        return ["titles"], note + " · 仅处理 NFO"
+    return (
+        [] if result in ("keep", "mismatch", "missing", "bad_title") else ["errors"]
+    ), "保留电影 NFO（" + result + "）"
+
+
+def process(
+    item,
+    cfg,
+    source,
+    scope,
+    backup,
+    preview,
+    mode="auto",
+    titles=True,
+    expected="",
+    confirmed_prelude=False,
+    movie_tmdb="",
+    correct_movie_id=False,
+):
+    video = scope.locate(item, movie=bool(movie_tmdb))
     if not video:
         return [], "目录不可访问或不在范围内"
     if item.get("LockData") or item.get("LockedFields"):
@@ -197,7 +346,14 @@ def process(item, cfg, source, scope, backup, preview, mode="auto", titles=True,
         titles = False
         if mode == "auto":
             mode = "frame"
-    want_title = titles and cfg["titles"] is True and placeholder(item)
+    can_title = titles and cfg["titles"] is True
+    chinese = any(video.is_relative_to(p) for p in scope.chinese)
+    if movie_tmdb:
+        if not can_title or not chinese or mode != "none":
+            return [], "电影仅限中文目录内明确点选的标题操作"
+        return movie_title(video, item, source, backup, preview, expected, movie_tmdb, correct_movie_id)
+    localize = can_title and chinese and chinese_candidate(item)
+    want_title = can_title and placeholder(item)
     want_art = mode != "none" and not (primary(item) and mode != "copy") and not art.has_art(video)
     record = {}
     notes = []
@@ -222,14 +378,28 @@ def process(item, cfg, source, scope, backup, preview, mode="auto", titles=True,
                 }[result]
             )
             changes.append("errors" if result == "error" else result)
-    if want_title:
+    if want_title or localize:
+        text = record.get("name")
         try:
-            status = title(video, item, record, backup, preview, expected)
+            if localize:
+                text, release = chinese_title(video, item, source, confirmed_prelude)
+                if not text or (expected and not release):
+                    status = "keep"
+                elif release:
+                    status = title(video, item, {"name": text}, backup, preview, expected, release)
+                else:
+                    status = create_title(
+                        video, item["ParentIndexNumber"], item["IndexNumber"], text, apply=not preview
+                    )
+            elif chinese and not _HAN.search(text or ""):
+                status = "keep"
+            else:
+                status = title(video, item, record, backup, preview, expected)
         except Exception:
             status = "io_error"
         if status in ("ready", "updated"):
             changes.append("titles")
-            notes.append("标题「" + record["name"] + "」")
+            notes.append("标题「" + text + "」")
         elif status in ("keep", "bad_title", "mismatch", "missing"):
             notes.append("无可靠标题或 NFO 不匹配")
         else:
@@ -277,7 +447,9 @@ def run(cfg, source, backup, preview, targets=None, stopped=lambda: False, progr
         else (
             {"id": row["Id"]}
             for row in source.inventory()
-            if not primary(row) or (cfg["titles"] and placeholder(row)) or any(parts(row))
+            if not primary(row)
+            or (cfg["titles"] and (placeholder(row) or (scope.chinese and chinese_candidate(row))))
+            or any(parts(row))
         )
     )
     for opts in candidates:
@@ -293,6 +465,8 @@ def run(cfg, source, backup, preview, targets=None, stopped=lambda: False, progr
             name = "{} · S{}E{}".format(
                 item.get("SeriesName") or "剧集", item.get("ParentIndexNumber"), item.get("IndexNumber")
             )
+            if item.get("Type") == "Movie":
+                name = item.get("Name", "电影")
             changes, note = process(
                 item,
                 cfg,
@@ -303,6 +477,9 @@ def run(cfg, source, backup, preview, targets=None, stopped=lambda: False, progr
                 opts.get("picture", "auto"),
                 opts.get("titles", True),
                 opts.get("digest", ""),
+                opts.get("confirmed_prelude", False),
+                opts.get("movie_tmdb", ""),
+                opts.get("correct_movie_id", False),
             )
         except Exception as exc:
             changes, note = ["errors"], "未处理（" + type(exc).__name__ + "）"
