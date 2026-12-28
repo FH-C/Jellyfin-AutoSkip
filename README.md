@@ -2,7 +2,7 @@
 
 MoviePilot 端 v0.1.5。读取视频章节，或比较同季不同集重复出现的音频，在媒体旁生成 本仓库配套 Jellyfin 插件使用的 EDL 文件。默认只预览。不会重封装视频，也不会直接操作 Jellyfin 数据库。
 
-新增独立插件 [电影系列管家](#独立-mp-插件--电影系列管家) · [电影系列自动补全方案](docs/movie-collection-plan.md)
+独立 MP 插件 [剧集补全](#剧集补全) · [电影系列管家](#独立-mp-插件--电影系列管家) · [电影系列自动补全方案](docs/movie-collection-plan.md)
 
 独立 Jellyfin 插件 [CinemaLink · 客厅影院联动](jellyfin/CinemaLink/README.md) 支持指定电视、儿童媒体库、片尾渐亮和停止后恢复灯光。
 
@@ -92,3 +92,15 @@ Python 3.14 环境安装 NumPy、pytest，在 PATH 中提供 FFmpeg、FFprobe，
 **部署说明**　请保持宿主 API 令牌可用，插件只向本机 MP 接口发送固定凭据。可选配置 MP 容器内电影目录和路径映射核对 NFO。STRM 计入已收，链接可用性未验证。详情见[方案、限制与验收](docs/movie-collection-plan.md)。
 
 **开发验证**　Python 3.14 安装 pytest、FastAPI、httpx、APScheduler 3、NumPy、Pillow，确保 FFmpeg 与 FFprobe 在 PATH，运行 `python -m pytest -q`。仅运行本插件测试可用 `python -m pytest -q tests/test_mc*.py`。前端在 `frontend/moviecollection` 执行 `npm ci`、`npm run typecheck`、`npm run build`、`npm test`。浏览器测试需 Chrome，可用 CHROME_PATH 指定。仓库直接分发编译好的 `dist/assets` 及 Python 文件。
+
+## 剧集补全
+
+独立 MoviePilot V3 插件 `EpisodeArtwork`。使用 MP 已启用的 Jellyfin 服务和 TMDB 来源，无需另填密钥。适用于容器内可读写的本地剧集。只处理 Jellyfin 已索引的单集，跳过 STRM、锁定项、链接、同名多版本和配置目录外的文件。
+
+1. 在插件市场安装「剧集补全」。选择 Jellyfin 服务，填写容器内的电视剧目录。路径不同时每行填一条映射，例如 `/tv => /media/电视剧`。
+2. 启用插件，保持「仅预览」，勾选「保存后运行一次」。在详情页查看可补项目。预览不会解码视频或写入媒体目录。
+3. 核对后关闭「仅预览」，再次勾选「保存后运行一次」并保存。任务手动触发，不创建周期任务。需要在 MP 中提供 FFmpeg 才能截图。
+
+图片按单集匹配 TMDB，编号冲突、时长明显不符或官方缺图时可从本集抽帧。已有同名图和常见后缀的剧照会保留。标题只在 Jellyfin 和同名 NFO 都是同一集的占位名、且季集与来源相符时才会补。纯数字标题和自定义标题会保留。不会更改视频、文件名或季集号。单集写入后只请求刷新相应条目。
+
+替换前，原 NFO 按文件内容的 SHA-256 摘要保存在插件数据目录下的 `originals/` 中。还原前请先核对原剧集和当前文件是否另有编辑。没有可靠标题时保留现状，源文件不可访问时不会删除媒体条目。

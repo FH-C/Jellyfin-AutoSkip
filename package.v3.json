@@ -73,5 +73,18 @@
       "v0.1.1": "限定整理事件的电影库范围、核对骤减库存、保留失败任务与未确认回执",
       "v0.1.0": "系列海报墙、分段与 STRM 对账、普通订阅、按系列授权和 Jellyfin 合集同步"
     }
+  },
+  "EpisodeArtwork": {
+    "name": "剧集补全",
+    "description": "从 TMDB 补单集剧照，缺图时取本集画面。只补明确的占位标题，保留原有图片。",
+    "labels": "媒体库",
+    "version": "0.1.0",
+    "icon": "Moviepilot_A.png",
+    "author": "FH-C",
+    "level": 1,
+    "system_version": ">=3.0.0",
+    "history": {
+      "v0.1.0": "支持本地剧集预览、官方图、单集截图、NFO 标题备份和 Jellyfin 单集刷新"
+    }
   }
 }
