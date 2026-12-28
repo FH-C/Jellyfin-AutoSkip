@@ -1,4 +1,4 @@
-"""按盘点哈希修补单集、电影标题，或仅为没有 NFO 的单集新建同名附属文件。"""
+"""按盘点哈希修补单集和电影标题，缺少同名 NFO 时才允许新建。"""
 
 import hashlib
 import os
@@ -68,7 +68,7 @@ def _placeholder(old, number):
     return bool(cn and old in {"第" + cn + unit for unit in "集话話回"})
 
 
-def _fields(raw, *, exact_title=False, movie=False, check_ids=False):
+def _fields(raw, *, exact_title=False, movie=False, check_ids=False, auto=False):
     # Expat 的字节偏移按原始输入计数，包含 BOM、换行和多字节字符。
     raw.decode("utf-8")
     if b"\x00" in raw:
@@ -78,6 +78,11 @@ def _fields(raw, *, exact_title=False, movie=False, check_ids=False):
     root = "movie" if movie else "episodedetails"
     required = {"title", "tmdbid", "year", "country"} if movie else _FIELDS
     wanted = required | {"lockdata"} if movie else required
+    if auto:
+        # 自动任务已在媒体来源核验影片信息。只核对现存编号，不要求两套编号都存在。
+        required = {"title", "year"} if movie else _FIELDS
+        wanted = wanted | {"lockdata", "lockedfields", "tmdbid"}
+        check_ids = True
     if check_ids:
         wanted = wanted | {"imdbid", "@imdb", "@tmdb"}
 
@@ -96,7 +101,7 @@ def _fields(raw, *, exact_title=False, movie=False, check_ids=False):
         if check_ids and len(stack) == 1 and tag not in wanted and tag.casefold() in wanted:
             reject()
         if check_ids and len(stack) == 1 and tag.casefold() == "uniqueid":
-            # 仅映射电影本身的两个编号。内部键以 @ 开头，不与合法 XML 元素名冲突。
+            # 仅映射根级编号，忽略演员等嵌套信息。内部键以 @ 开头，不与 XML 元素名冲突。
             types = [v.strip().casefold() for k, v in attrs.items() if k.casefold() == "type"]
             if len(types) > 1:
                 reject()
@@ -135,7 +140,7 @@ def _fields(raw, *, exact_title=False, movie=False, check_ids=False):
     if not required.issubset(values) or any(len(span) != 2 for span in bounds.values()):
         reject()
     result = {k: "".join(v).strip() for k, v in values.items()}
-    if exact_title or movie:
+    if exact_title or (movie and not auto):
         result["title"] = "".join(values["title"])
     return result, bounds
 
@@ -198,7 +203,7 @@ def _splice(raw, bounds, value):
     return raw[:start] + replacement.encode() + raw[start + len(inner.encode()) :]
 
 
-def _replace(raw, fields, bounds, title, *, movie=False, new_tmdb=""):
+def _replace(raw, fields, bounds, title, *, movie=False, new_tmdb="", auto=False):
     changes = {"title": title}
     if new_tmdb:
         changes["tmdbid"] = new_tmdb
@@ -210,7 +215,7 @@ def _replace(raw, fields, bounds, title, *, movie=False, new_tmdb=""):
         out = _splice(out, bounds[key], changes[key])
     if len(out) > _LIMIT:
         raise _Skip("large")
-    if _fields(out, movie=movie, check_ids="imdbid" in fields)[0] != {**fields, **changes}:
+    if _fields(out, movie=movie, check_ids="imdbid" in fields, auto=auto)[0] != {**fields, **changes}:
         raise _Skip("invalid")
     return out
 
@@ -278,6 +283,10 @@ def create_title(video: Path, season: int, number: int, title: str, apply: bool 
     """仅在不存在同名 NFO 时创建。先落盘再原子新增，绝不覆盖并发创建的文件。"""
     if any(type(i) is not int or not 0 <= i <= 999_999_999 for i in (season, number)):
         return "mismatch"
+    return _create(video, title, "episodedetails", {"season": season, "episode": number}, apply)
+
+
+def _create(video, title, root, fields, apply):
     if not isinstance(video, Path) or video.suffix.lower() not in _VIDEO:
         return "unsafe"
     try:
@@ -288,13 +297,12 @@ def create_title(video: Path, season: int, number: int, title: str, apply: bool 
         if _exists(path):
             return "keep"
         clean = _validate_title(title, chinese=True)
+        body = "".join(f"  <{tag}>{escape(str(value))}</{tag}>\n" for tag, value in fields.items())
         raw = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
-            "<episodedetails>\n"
+            f"<{root}>\n"
             f"  <title>{escape(clean)}</title>\n"
-            f"  <season>{season}</season>\n"
-            f"  <episode>{number}</episode>\n"
-            "</episodedetails>\n"
+            f"{body}</{root}>\n"
         ).encode()
         if apply is not True:
             return "ready"
@@ -399,7 +407,137 @@ def patch_movie(
     return _commit(video, expected_sha256, backup, apply, edit)
 
 
-def _commit(video, expected_sha256, backup, apply, edit):
+def _auto_fields(raw, movie):
+    fields, bounds = _fields(raw, movie=movie, auto=True)
+    for key, pattern in (("tmdb", r"[1-9][0-9]*"), ("imdb", r"tt(?!0+$)[0-9]{7,10}")):
+        values = {fields[k] for k in (key + "id", "@" + key) if k in fields}
+        if len(values) > 1 or any(not re.fullmatch(pattern, value) for value in values):
+            raise _Skip("mismatch")
+    return fields, bounds
+
+
+def _auto_video(video):
+    if not isinstance(video, Path) or video.suffix.lower() not in _VIDEO or video.parent.is_symlink():
+        raise _Skip("unsafe")
+    info = video.lstat()
+    if not stat.S_ISREG(info.st_mode) or not info.st_size:
+        raise _Skip("unsafe")
+    return _stamp(info)
+
+
+def auto_read(video: Path, *, movie=False):
+    """只读标题、身份字段和原文摘要。无文件返回空值，不可解析或有冲突时禁止补建。"""
+    try:
+        _auto_video(video)
+        path = video.with_suffix(".nfo")
+        try:
+            with _source(path) as (src, info):
+                raw = src.read(_LIMIT + 1)
+                if _stamp(path.lstat()) != _stamp(info):
+                    raise _Skip("changed")
+        except FileNotFoundError:
+            if _exists(path):
+                raise _Skip("unsafe") from None
+            return {}, ""
+        return _auto_fields(raw, movie)[0], hashlib.sha256(raw).hexdigest()
+    except (_Skip, UnicodeError, expat.ExpatError) as exc:
+        raise ValueError(str(exc) if isinstance(exc, _Skip) else "invalid") from None
+
+
+def _may_translate(old, movie, season, number):
+    if not old or len(old) > 1024:
+        return False
+    if not movie:
+        if _placeholder(old, number):
+            return True
+        # 综艺片源另有混排编号。只允许同季英文片名后紧跟中文期名的格式。
+        prefixed = re.fullmatch(
+            r"(?i)[a-z][a-z0-9 .,'’:&!-]*?\s+S([0-9]{1,3})E[0-9]{1,5}\s+(?:第\s*\d+\s*期|先导).*",
+            old,
+        )
+        if prefixed:
+            return int(prefixed[1]) == season
+        label = re.fullmatch(
+            r"(?i)(?:s([0-9]{1,3}))?e(?:pisode|p\.?)?#?([0-9]{1,9})(?:\.HD1080p)?", _norm(old)
+        )
+        if label:
+            return (not label[1] or int(label[1]) == season) and int(label[2]) == number
+    return not _HAN.search(old) and bool(re.search("[A-Za-z]", old))
+
+
+def auto_write(
+    video: Path,
+    title: str,
+    digest: str,
+    backup: Path,
+    *,
+    season=None,
+    number=None,
+    tmdb="",
+    imdb="",
+    year=None,
+    movie=False,
+    apply=False,
+):
+    """自动任务只改标题，保留原编号。调用方需先核对来源、版本及所属目录。"""
+    if (
+        not isinstance(tmdb, str)
+        or ((movie or tmdb) and not re.fullmatch(r"[1-9][0-9]*", tmdb))
+        or not isinstance(imdb, str)
+        or (imdb and not re.fullmatch(r"tt(?!0+$)[0-9]{7,10}", imdb))
+    ):
+        return "mismatch"
+    if movie:
+        if type(year) is not int or not 1000 <= year <= 9999:
+            return "mismatch"
+        if digest == "":
+            data = {"year": year, "tmdbid": tmdb}
+            if imdb:
+                data["imdbid"] = imdb
+            return _create(video, title, "movie", data, apply)
+    else:
+        if any(type(i) is not int or not 0 <= i <= 999_999_999 for i in (season, number)):
+            return "mismatch"
+        if digest == "":
+            return create_title(video, season, number, title, apply)
+
+    def edit(raw):
+        fields, bounds = _auto_fields(raw, movie)
+        if fields.get("lockdata", "false").lower() not in {"false", "0"} or fields.get("lockedfields"):
+            raise _Skip("keep")
+        for key, value in (("tmdb", tmdb), ("imdb", imdb)):
+            existing = fields.get(key + "id") or fields.get("@" + key)
+            if value and existing and value != existing:
+                raise _Skip("mismatch")
+        if movie:
+            if fields["year"] != str(year) or fields.get("country", "CN") not in {
+                "China",
+                "中国",
+                "中国大陆",
+                "CN",
+            }:
+                raise _Skip("mismatch")
+        else:
+            for key, expected in (("season", season), ("episode", number)):
+                if not re.fullmatch(r"[0-9]{1,9}", fields[key]) or int(fields[key]) != expected:
+                    raise _Skip("mismatch")
+        if not _may_translate(fields["title"], movie, season, number):
+            raise _Skip("keep")
+        clean = _validate_title(title, chinese=True)
+        if fields["title"] == clean:
+            raise _Skip("keep")
+        return _replace(raw, fields, bounds, clean, movie=movie, auto=True)
+
+    try:
+        stamp = _auto_video(video)
+    except _Skip as exc:
+        return str(exc)
+    except OSError:
+        return "io_error"
+    return _commit(video, digest, backup, apply, edit, video_stamp=stamp)
+
+
+def _commit(video, expected_sha256, backup, apply, edit, *, video_stamp=None):
     if not isinstance(expected_sha256, str) or not re.fullmatch(r"[A-Fa-f0-9]{64}", expected_sha256):
         return "changed"
     try:
@@ -420,6 +558,8 @@ def _commit(video, expected_sha256, backup, apply, edit):
             with _staged(path.parent, out, info) as staged:
                 src.seek(0)
                 if src.read(_LIMIT + 1) != raw or _stamp(path.lstat()) != _stamp(info):
+                    return "changed"
+                if video_stamp is not None and _auto_video(video) != video_stamp:
                     return "changed"
                 os.replace(staged, path)
             return "updated"

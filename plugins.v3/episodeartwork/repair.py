@@ -66,6 +66,14 @@ class Scope:
         ]
         if any(not any(p.is_relative_to(root) for root in self.roots) for p in self.chinese):
             raise ValueError("中文剧集目录需要在电视剧目录内")
+        self.mixed = [
+            self.absolute(s.strip()) for s in (cfg.get("mixed_roots") or "").splitlines() if s.strip()
+        ]
+        if any(not any(p.is_relative_to(root) for root in self.roots) for p in self.mixed):
+            raise ValueError("混合剧集目录需要在电视剧目录内")
+        self.movies = [
+            self.absolute(s.strip()) for s in (cfg.get("movie_roots") or "").splitlines() if s.strip()
+        ]
         self.mapping = []
         for line in cfg["mapping"].splitlines():
             if not line.strip():
@@ -81,18 +89,23 @@ class Scope:
             raise ValueError("路径必须为绝对目录")
         return p
 
-    def locate(self, item, *, movie=False):
-        kind = "Movie" if movie else "Episode"
-        if item.get("Type") != kind or item.get("LocationType") not in (None, "FileSystem"):
-            return None
-        path = Path(item.get("Path") or "")
+    def local(self, raw):
+        """只做路径变换。自动任务收集候选时无需逐个访问文件系统。"""
+        path = Path(raw or "")
         if not path.is_absolute() or ".." in path.parts or path.suffix.lower() not in VIDEO:
             return None
         for original, local in self.mapping:
             if path.is_relative_to(original):
-                path = local / path.relative_to(original)
-                break
-        if not any(path.is_relative_to(root) for root in self.roots):
+                return local / path.relative_to(original)
+        return path
+
+    def locate(self, item, *, movie=False):
+        kind = "Movie" if movie else "Episode"
+        if item.get("Type") != kind or item.get("LocationType") not in (None, "FileSystem"):
+            return None
+        path = self.local(item.get("Path"))
+        roots = self.roots + self.movies if movie else self.roots
+        if not path or not any(path.is_relative_to(root) for root in roots):
             return None
         if not path.is_file() or path.resolve() != path or not path.stat().st_size:
             return None

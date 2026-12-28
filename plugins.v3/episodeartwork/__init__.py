@@ -1,16 +1,20 @@
-"""MoviePilot v3 · 剧集补全。仅手动任务和管理员点选的单集可以发起处理。"""
+"""MoviePilot v3 · 剧集补全。手动补图和入库后的中文标题纠正分别控制。"""
 
 from threading import Lock
+from time import time
 from typing import Literal
 
+from app.schemas.types import EventType
 from app.sdk import scheduler
+from app.sdk.events import eventmanager
 from app.sdk.logging import logger
 from app.sdk.plugin import _PluginBase
 from app.sdk.security import verify_token
+from apscheduler.triggers.cron import CronTrigger
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import repair, ui
+from . import automatic, repair, transfers, ui
 from .provider import Provider
 
 
@@ -39,9 +43,9 @@ def admin(user=Depends(verify_token)):
 
 class EpisodeArtwork(_PluginBase):
     plugin_name = "剧集补全"
-    plugin_desc = "从 TMDB 补单集剧照，缺图时取本集画面。支持在指定目录内清理片源英文前缀、补中文集名。"
+    plugin_desc = "手动补剧照，入库后自动核对国产电影与剧集的中文标题，识别综艺分段，每日增量补漏。"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "0.1.2"
+    plugin_version = "0.2.0"
     plugin_author = "FH-C"
     author_url = "https://github.com/FH-C"
     plugin_config_prefix = "episodeartwork_"
@@ -77,7 +81,7 @@ class EpisodeArtwork(_PluginBase):
     def get_page(self):
         if self._status:
             return ui.page({"message": self._status, "preview": self._config.get("preview", True)})
-        return ui.page(self.get_data("report"))
+        return ui.automatic(self._automatic_status()) + ui.page(self.get_data("report"))
 
     def get_api(self):
         return [
@@ -93,7 +97,106 @@ class EpisodeArtwork(_PluginBase):
         ]
 
     def report(self):
-        return {"status": self._status, "result": self.get_data("report")}
+        return {
+            "status": self._status,
+            "result": self.get_data("report"),
+            "automatic": self._automatic_status(),
+        }
+
+    def _enabled(self):
+        return self.get_state() and self._config.get("auto_titles") is True
+
+    def _automatic_status(self):
+        if not self._enabled():
+            return None
+        try:
+            result = automatic.Queue(self.get_data_path(), self._config).status()
+            return {
+                **result,
+                "preview": self._config.get("auto_preview") is not False,
+                "cron": self._config.get("auto_cron"),
+                "error": self.get_data("auto_error"),
+            }
+        except Exception as exc:
+            return {"error": type(exc).__name__}
+
+    @eventmanager.register(EventType.TransferComplete)
+    def transferred(self, event):
+        if not self._enabled():
+            return
+        cfg = self._config
+        try:
+            paths = transfers.destinations(event)
+            if paths:
+                count = automatic.Queue(self.get_data_path(), cfg).enqueue(paths, time())
+                if count:
+                    logger.info(f"【剧集补全】整理完成，{count} 个本地文件待核对中文标题")
+        except Exception as exc:
+            logger.warning(f"【剧集补全】收集入库记录失败，将由每日任务补查（{type(exc).__name__}）")
+
+    def get_service(self):
+        if not self._enabled():
+            return []
+        try:
+            daily = CronTrigger.from_crontab(self._config["auto_cron"])
+        except (ValueError, TypeError, AttributeError):
+            logger.warning("【剧集补全】补漏时间无效，将使用默认时间")
+            daily = CronTrigger.from_crontab(ui.DEFAULTS["auto_cron"])
+        return [
+            dict(
+                id="TitleQueue",
+                name="处理入库中文标题",
+                trigger=CronTrigger(minute="*"),
+                func=self.tick,
+                kwargs={},
+            ),
+            dict(id="TitleDaily", name="中文标题每日补漏", trigger=daily, func=self.daily, kwargs={}),
+        ]
+
+    def daily(self):
+        self._run_titles(True)
+
+    def tick(self):
+        self._run_titles(False)
+
+    def _run_titles(self, daily):
+        cfg = self._config
+        if not self._enabled():
+            return
+        try:
+            base = self.get_data_path()
+            queue = automatic.Queue(base, cfg)
+            if daily:
+                queue.request()
+            if not self._lock.acquire(False):
+                return
+            try:
+                if self._config is not cfg:
+                    return
+                if queue.get("since") is not None and not queue.get("daily") and not queue.pending(time(), 1):
+                    return
+                report = automatic.run(
+                    cfg,
+                    queue,
+                    Provider(cfg["server"].strip()),
+                    base / "originals",
+                    stopped=lambda: self._config is not cfg,
+                )
+                if report:
+                    errors = report["discovery"].get("warnings", [])
+                    self.save_data("auto_error", "、".join(errors))
+                    mode = "预览" if report["preview"] else "处理"
+                    logger.info(
+                        f"【剧集补全】自动{mode}中文标题 · {report['counts']} · {report['discovery']}"
+                    )
+            finally:
+                self._lock.release()
+        except InterruptedError:
+            return
+        except Exception as exc:
+            message = f"中文标题任务未完成，保留待办（{type(exc).__name__}）"
+            self.save_data("auto_error", message)
+            logger.warning("【剧集补全】" + message)
 
     def fill(self, body: Batch):
         if len({t.id for t in body.targets}) != len(body.targets):

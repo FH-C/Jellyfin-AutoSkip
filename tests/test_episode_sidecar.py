@@ -424,6 +424,140 @@ class TestSidecar(unittest.TestCase):
         self.path.symlink_to(self.copy)
         self.assertEqual(self.movie(), "unsafe")
 
+    def auto(self, title=_TITLE, apply=True, **kwargs):
+        opts = {"tmdb": "123", "year": 2020} if kwargs.get("movie") else {"season": 1, "number": 2}
+        return sidecar.auto_write(self.video, title, self.sha, self.backup, apply=apply, **{**opts, **kwargs})
+
+    def test_auto_read_and_preserve_episode(self):
+        source = sample("<![CDATA[Sun & Sea]]>").replace(
+            b"</episode>", b"</episode>" + _TMDB_TAG + _IMDB_TAG + b"<actor><tmdbid>77</tmdbid></actor>"
+        )
+        self.put(source)
+        fields, digest = sidecar.auto_read(self.video)
+        self.assertEqual(
+            fields,
+            {"title": "Sun & Sea", "season": "01", "episode": "02", "@tmdb": "123", "@imdb": "tt0123456"},
+        )
+        self.assertEqual(digest, self.sha)
+        self.assertEqual(self.auto(apply=False), "ready")
+        self.assertEqual(self.auto(tmdb="77"), "mismatch")
+        self.assertEqual(self.auto(imdb="tt1234567"), "mismatch")
+        self.assertEqual(self.auto(number=3), "mismatch")
+        self.assertEqual(self.auto(season=2), "mismatch")
+        self.assertEqual(self.auto(title="A new name"), "bad_title")
+        self.assertEqual(self.auto(title="第 2 集"), "bad_title")
+        self.assertEqual(self.path.read_bytes(), source)
+        self.assertFalse(self.backup.exists())
+        self.assertEqual(self.auto(tmdb="123", imdb="tt0123456"), "updated")
+        self.assertEqual(self.path.read_bytes(), source.replace(b"Sun & Sea", _TITLE.encode()))
+        self.assertEqual(self.copy.read_bytes(), source)
+        self.assertEqual(self.auto(), "changed")
+
+    def test_auto_preserve_chinese_and_locks(self):
+        for old in (
+            "绿色原野",
+            "A计划",
+            "第 2 集 开端",
+            "Episode 3",
+            "第 1 集",
+            "Sun S02E03 第2期 水乡",
+            "The Show 这是标题",
+            "Sun S01E02 自定义",
+            "EP14.HD1080p",
+            "S01E03",
+            "007",
+        ):
+            with self.subTest(old=old):
+                self.put(sample(old))
+                self.assertEqual(self.auto(), "keep")
+                self.assertEqual(self.path.read_bytes(), self.raw)
+        for lock in (b"<lockdata>TrUe</lockdata>", b"<lockedfields>Name</lockedfields>"):
+            self.put(sample("Sun").replace(b"</title>", b"</title>" + lock))
+            self.assertEqual(self.auto(), "keep")
+        self.assertFalse(self.backup.exists())
+        for old in (
+            "第 2 集",
+            "EP02",
+            "S01E02",
+            "EP02.HD1080p",
+            "A Show S01E18 第3期纯享下集 清晨",
+            "Night S01E01 先导1：启程",
+        ):
+            with self.subTest(old=old):
+                self.put(sample(old))
+                self.assertEqual(self.auto(), "updated")
+                self.assertEqual(self.path.read_bytes(), sample(_TITLE))
+
+    def test_auto_movie_preserves_ids(self):
+        self.put(_IDENTIFIED)
+        fields, digest = sidecar.auto_read(self.video, movie=True)
+        self.assertEqual(digest, self.sha)
+        self.assertEqual(fields["title"], "Sky & Sun")
+        self.assertEqual(fields["tmdbid"], "123")
+        self.assertEqual(fields["@tmdb"], "123")
+        self.assertEqual(fields["imdbid"], "tt0123456")
+        self.assertEqual(fields["@imdb"], "tt0123456")
+        for fields in ({"tmdb": "456"}, {"tmdb": "0"}, {"imdb": "tt1234567"}, {"year": 2021}):
+            self.assertEqual(self.auto(movie=True, **fields), "mismatch")
+        self.assertEqual(self.auto(movie=True, imdb="tt0123456"), "updated")
+        self.assertEqual(
+            self.path.read_bytes(),
+            self.raw.replace(b"</actor><title>Sky &amp; Sun", ("</actor><title>" + _TITLE).encode()),
+        )
+        for before, after, status in (
+            (b"false", b"true", "keep"),
+            (b"China", b"US", "mismatch"),
+            (b"Sky &amp; Sun", "我自己的标题".encode(), "keep"),
+        ):
+            self.put(_MOVIE.replace(before, after))
+            self.assertEqual(self.auto(movie=True), status)
+            self.assertEqual(self.path.read_bytes(), self.raw)
+
+    def test_auto_create_movie_and_episode(self):
+        self.path.unlink()
+        self.assertEqual(sidecar.auto_read(self.video, movie=True), ({}, ""))
+        self.sha = ""
+        for fields in ({"tmdb": ""}, {"year": None}, {"year": True}, {"imdb": "bad"}, {"tmdb": "1<2"}):
+            self.assertEqual(self.auto(movie=True, **fields), "mismatch")
+        self.assertEqual(self.auto(movie=True, apply=False), "ready")
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.auto(movie=True, title="海 & 湖", imdb="tt0123456"), "updated")
+        fields, digest = sidecar.auto_read(self.video, movie=True)
+        self.assertEqual(fields, {"title": "海 & 湖", "tmdbid": "123", "imdbid": "tt0123456", "year": "2020"})
+        self.assertEqual(digest, hashlib.sha256(self.path.read_bytes()).hexdigest())
+        self.assertEqual(self.auto(movie=True), "keep")
+        self.path.unlink()
+        self.assertEqual(sidecar.auto_read(self.video), ({}, ""))
+        self.assertEqual(self.auto(number=0), "updated")
+        self.assertEqual(sidecar.auto_read(self.video)[0], {"title": _TITLE, "season": "1", "episode": "0"})
+        self.assertEqual(self.auto(), "keep")
+        self.assertFalse(self.backup.exists())
+
+    def test_auto_untrusted_nfo_and_video_race(self):
+        for raw in (
+            sample("Sun").replace(b"</episode>", b"</episode>" + _TMDB_TAG + b"<tmdbid>22</tmdbid>"),
+            sample("Sun").replace(b"</episode>", b"</episode>" + _IMDB_TAG * 2),
+            sample("Sun").replace(b"</episode>", b"</episode><LockData>true</LockData>"),
+            sample("Sun").replace(b"</episode>", b"</episode><title>Moon</title>"),
+            b"<movie/>",
+            b"<episodedetails>",
+            b"not-xml",
+        ):
+            self.put(raw)
+            with self.assertRaises(ValueError):
+                sidecar.auto_read(self.video)
+            self.assertIn(self.auto(), {"invalid", "mismatch"})
+            self.assertEqual(self.path.read_bytes(), raw)
+        self.put(sample("Sun"))
+        with patch.object(sidecar, "_backup", side_effect=lambda *_: self.video.write_bytes(b"new")):
+            self.assertEqual(self.auto(), "changed")
+        self.assertEqual(self.path.read_bytes(), self.raw)
+        self.path.unlink()
+        self.path.symlink_to(self.video)
+        with self.assertRaises(ValueError):
+            sidecar.auto_read(self.video)
+        self.assertEqual(self.auto(), "unsafe")
+
 
 if __name__ == "__main__":
     unittest.main()

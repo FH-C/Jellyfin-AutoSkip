@@ -4,6 +4,11 @@ DEFAULTS = {
     "enabled": False,
     "roots": "",
     "chinese_roots": "",
+    "mixed_roots": "",
+    "movie_roots": "",
+    "auto_titles": False,
+    "auto_preview": True,
+    "auto_cron": "15 4 * * *",
     "server": "",
     "mapping": "",
     "titles": True,
@@ -64,7 +69,7 @@ def form():
         _alert(
             "首次运行建议保留「仅预览」。核对报告后，关闭预览，再次勾选「保存后运行一次」并保存即可写入。",
         ),
-        _switch("preview", "仅预览，不写入媒体目录"),
+        _switch("preview", "手动补图与补标题仅预览"),
         {"component": "VCardText", "props": {"class": "px-0 pb-2 font-weight-medium"}, "text": "扫描范围"},
         {
             "component": "VTextField",
@@ -79,7 +84,7 @@ def form():
         _path_field(
             "mapping", "路径映射 · 每行 Jellyfin 前缀 => MP 前缀，相同时留空", "/tv => /media/电视剧"
         ),
-        _alert("只检查指定目录内已被 Jellyfin 收录的本地剧集。已有图片和视频文件保持原样。", "secondary"),
+        _alert("只检查目录内已被 Jellyfin 收录的本地文件。已有图片和视频文件保持原样。", "secondary"),
         {"component": "VCardText", "props": {"class": "px-0 py-2 font-weight-medium"}, "text": "补全方式"},
         _switch("frames", "TMDB 缺图或集号冲突时，从本集截取画面"),
         _switch("titles", "补全单集标题"),
@@ -93,6 +98,26 @@ def form():
             "secondary",
             **{"class": "mt-2 text-break"},
         ),
+        {
+            "component": "VCardText",
+            "props": {"class": "px-0 py-2 font-weight-medium"},
+            "text": "自动纠正中文标题",
+        },
+        _row(_switch("auto_titles", "整理后检查，按日补漏"), _switch("auto_preview", "自动任务仅预览")),
+        _alert(
+            "自动任务独立于手动预览，只补标题。中文剧集目录按国产处理。混合剧集和电影按来源核对出品地。"
+            "整理后等待约两分钟，身份明确才写入 NFO，并单独刷新 Jellyfin。"
+        ),
+        _path_field("mixed_roots", "混合剧集目录 · 必须位于电视剧目录内", "/media/电视剧/综艺"),
+        _path_field("movie_roots", "电影目录 · 每行一个 MP 目录", "/media/电影"),
+        {
+            "component": "VTextField",
+            "props": {
+                "model": "auto_cron",
+                "label": "每日补漏时间 · 五段 Cron",
+                "placeholder": DEFAULTS["auto_cron"],
+            },
+        },
     ]
     return [{"component": "VForm", "content": fields}], DEFAULTS.copy()
 
@@ -176,3 +201,34 @@ def page(result):
             report.append(_alert(f"共 {len(rows)} 条明细，仅展示前 100 条。", "secondary"))
         report.append(_details(rows))
     return report
+
+
+def automatic(info):
+    if not info:
+        return []
+    mode = "仅预览" if info.get("preview") else "自动写入"
+    result = [
+        _alert(
+            f"等待或复核 {info.get('queued', 0)} 条，其中待确认 {info.get('review', 0)} 条。"
+            f"补漏时间 {info.get('cron', '')}。",
+            title=f"中文标题 · {mode}",
+        )
+    ]
+    if info.get("error"):
+        result.append(_alert(info["error"], "warning"))
+    for label, key in (("最近补漏", "daily"), ("最近一次", "last"), ("最近写入", "last_write")):
+        row = info.get(key)
+        if not row or (key != "last" and row == info.get("last")):
+            continue
+        stats = row["counts"]
+        result.append(
+            _alert(
+                f"核对 {len(row['rows'])} 条 · 可补 {stats.get('ready', 0)} · 已写 {stats.get('updated', 0)} · "
+                f"已回读 {stats.get('verified', 0)} · 待重试 {stats.get('retry', 0)} · 需确认 {stats.get('review', 0)}",
+                title=label + " · " + row["time"],
+            )
+        )
+    details = (info.get("last") or {}).get("rows") or info.get("sample")
+    if details:
+        result.append(_details(details))
+    return result
